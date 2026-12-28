@@ -148,4 +148,28 @@ final class Prefs {
         }
         return Profiles.resample(stored, storedHz, grid);
     }
+
+    static String deviceOf(String route) {
+        if (route == null || !route.startsWith("Bluetooth")) return null;
+        int cut = route.indexOf(" · ");
+        if (cut < 0) return null;
+        String name = route.substring(cut + 3).trim();
+        if (name.isEmpty()) return null;
+        return name.length() > 80 ? name.substring(0, 80) : name;
+    }
+
+    static void rememberHeadset(Context context, String route, boolean autoOn, String autoName) {
+        String device = deviceOf(route);
+        if (device == null) return;
+        SharedPreferences.Editor edit = context.getSharedPreferences(NAME, Context.MODE_PRIVATE).edit();
+        if (autoOn && autoName != null && !autoName.isEmpty()) edit.putString("bt." + device, autoName);
+        else edit.remove("bt." + device);
+        edit.apply();
+    }
+
+    static String headsetProfile(Context context, String route) {
+        String device = deviceOf(route);
+        if (device == null) return null;
+        return context.getSharedPreferences(NAME, Context.MODE_PRIVATE).getString("bt." + device, null);
+    }
 }

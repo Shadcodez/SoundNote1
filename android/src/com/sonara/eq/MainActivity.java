@@ -13,6 +13,7 @@ import android.graphics.drawable.GradientDrawable;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
+import android.os.PowerManager;
 import android.provider.Settings;
 import android.util.TypedValue;
 import android.view.Gravity;
@@ -30,12 +31,14 @@ import android.widget.SeekBar;
 import android.widget.Switch;
 import android.widget.TextView;
 
+import java.io.ByteArrayOutputStream;
 import java.io.FileOutputStream;
 import java.io.InputStream;
 
 public final class MainActivity extends Activity implements EqEngine.Listener {
     private static final int REQ_NOTIFICATIONS = 7;
     private static final int REQ_WALL = 41;
+    private static final int REQ_IMPORT = 42;
 
     private int BG = 0xFF101114;
     private int SURFACE = 0xFF1A1D22;
@@ -209,13 +212,7 @@ public final class MainActivity extends Activity implements EqEngine.Listener {
         Button dev = button("Developer settings");
         dev.setOnClickListener(v -> openDeveloperSettings());
         Button battery = button("Battery settings");
-        battery.setOnClickListener(v -> {
-            try {
-                startActivity(new Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS));
-            } catch (RuntimeException ignored) {
-                startActivity(new Intent(Settings.ACTION_SETTINGS));
-            }
-        });
+        battery.setOnClickListener(v -> askBattery());
         help.addView(dev);
         help.addView(battery);
         root.addView(fold("bluetooth", "Bluetooth", "Speaker, wired, and Bluetooth", false, help));
@@ -283,11 +280,7 @@ public final class MainActivity extends Activity implements EqEngine.Listener {
             .setPositiveButton("OK", (dialog, which) -> memory.edit().putBoolean("intro", true).apply())
             .setNeutralButton("Battery", (dialog, which) -> {
                 memory.edit().putBoolean("intro", true).apply();
-                try {
-                    startActivity(new Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS));
-                } catch (RuntimeException ignored) {
-                    startActivity(new Intent(Settings.ACTION_SETTINGS));
-                }
+                askBattery();
             })
             .setCancelable(false)
             .show();
@@ -378,6 +371,7 @@ public final class MainActivity extends Activity implements EqEngine.Listener {
             return;
         }
         prefs = new Prefs(prefs.power, prefs.bypass, prefs.preset, prefs.bandCount, prefs.bands, prefs.clarity, prefs.ambience, prefs.punch, prefs.width, prefs.bass, checked, prefs.autoName == null ? "" : prefs.autoName);
+        rememberAuto();
         prefs.save(this);
         push();
         paint();
@@ -412,12 +406,23 @@ public final class MainActivity extends Activity implements EqEngine.Listener {
         box.setPadding(dp(16), dp(8), dp(16), 0);
         box.addView(input);
         box.addView(list, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(280)));
-        box.addView(text("AutoEq by Jaakko Pasanen, MIT.", 11, MUTED, false));
+        Button importButton = button("Import");
+        final AlertDialog[] open = new AlertDialog[1];
+        importButton.setOnClickListener(v -> {
+            if (open[0] != null) {
+                open[0].setOnDismissListener(null);
+                open[0].dismiss();
+            }
+            openAutoImport("");
+        });
+        box.addView(importButton);
+        box.addView(text("AutoEq by Jaakko Pasanen, MIT. Import takes a ParametricEQ or GraphicEQ file.", 11, MUTED, false));
         AlertDialog dialog = new AlertDialog.Builder(this)
             .setTitle("AutoEq")
             .setView(box)
             .setNegativeButton("Close", null)
             .create();
+        open[0] = dialog;
         dialog.setOnDismissListener(d -> {
             if (fromSwitch && (prefs.autoName == null || prefs.autoName.isEmpty() || !prefs.autoOn)) {
                 painting = true;
@@ -428,14 +433,122 @@ public final class MainActivity extends Activity implements EqEngine.Listener {
         list.setOnItemClickListener((parent, view, position, id) -> {
             String name = adapter.getItem(position);
             if (name == null) return;
-            prefs = new Prefs(prefs.power, prefs.bypass, prefs.preset, prefs.bandCount, prefs.bands, prefs.clarity, prefs.ambience, prefs.punch, prefs.width, prefs.bass, true, name);
-            prefs.save(this);
-            push();
-            paint();
+            applyAuto(name);
             dialog.setOnDismissListener(null);
             dialog.dismiss();
         });
         dialog.show();
+    }
+
+    private void applyAuto(String name) {
+        prefs = new Prefs(prefs.power, prefs.bypass, prefs.preset, prefs.bandCount, prefs.bands, prefs.clarity, prefs.ambience, prefs.punch, prefs.width, prefs.bass, true, name);
+        rememberAuto();
+        prefs.save(this);
+        push();
+        paint();
+    }
+
+    private void rememberAuto() {
+        EqService service = EqService.get();
+        String route = service != null && service.engine() != null ? service.engine().state().route : "";
+        Prefs.rememberHeadset(this, route, prefs.autoOn, prefs.autoName);
+    }
+
+    private void openAutoImport(String initial) {
+        EditText name = new EditText(this);
+        name.setHint("Name");
+        name.setTextColor(FG);
+        name.setHintTextColor(MUTED);
+        EditText body = new EditText(this);
+        body.setHint("Paste ParametricEQ or GraphicEQ");
+        body.setText(initial == null ? "" : initial);
+        body.setTextColor(FG);
+        body.setHintTextColor(MUTED);
+        body.setMinLines(6);
+        body.setGravity(Gravity.TOP);
+        Button file = button("Choose file");
+        file.setOnClickListener(v -> {
+            Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+            intent.addCategory(Intent.CATEGORY_OPENABLE);
+            intent.setType("*/*");
+            try {
+                startActivityForResult(intent, REQ_IMPORT);
+            } catch (RuntimeException ignored) {
+                new AlertDialog.Builder(this).setMessage("No file picker on this phone. Paste the text instead.").setPositiveButton("OK", null).show();
+            }
+        });
+        LinearLayout box = column(8);
+        box.setPadding(dp(16), dp(8), dp(16), 0);
+        box.addView(name);
+        box.addView(body);
+        box.addView(file);
+        new AlertDialog.Builder(this)
+            .setTitle("Import")
+            .setView(box)
+            .setPositiveButton("Add", (dialog, which) -> {
+                String title = name.getText().toString().trim();
+                AutoEq.Entry entry = AutoEq.parse(title.isEmpty() ? "Imported" : title, body.getText().toString());
+                if (entry == null) {
+                    new AlertDialog.Builder(this).setMessage("That text needs Preamp and Filter lines, or a GraphicEQ line.").setPositiveButton("OK", null).show();
+                    return;
+                }
+                AutoEq.save(this, entry);
+                applyAuto(entry.name);
+            })
+            .setNegativeButton("Close", null)
+            .show();
+    }
+
+    private void readImport(Uri uri) {
+        try (InputStream in = getContentResolver().openInputStream(uri)) {
+            if (in == null) return;
+            ByteArrayOutputStream out = new ByteArrayOutputStream();
+            byte[] buf = new byte[4096];
+            int n;
+            int total = 0;
+            while ((n = in.read(buf)) > 0 && total < 262144) {
+                out.write(buf, 0, n);
+                total += n;
+            }
+            String title = "Imported";
+            String path = uri.getLastPathSegment();
+            if (path != null) {
+                int slash = path.lastIndexOf('/');
+                String file = slash >= 0 ? path.substring(slash + 1) : path;
+                int dot = file.lastIndexOf('.');
+                title = (dot > 0 ? file.substring(0, dot) : file).replace('_', ' ').trim();
+            }
+            AutoEq.Entry entry = AutoEq.parse(title, out.toString("UTF-8"));
+            if (entry == null) {
+                new AlertDialog.Builder(this).setMessage("That file needs Preamp and Filter lines, or a GraphicEQ line.").setPositiveButton("OK", null).show();
+                return;
+            }
+            AutoEq.save(this, entry);
+            applyAuto(entry.name);
+        } catch (Exception ignored) {
+            new AlertDialog.Builder(this).setMessage("That file could not be read.").setPositiveButton("OK", null).show();
+        }
+    }
+
+    private void askBattery() {
+        PowerManager power = (PowerManager) getSystemService(POWER_SERVICE);
+        if (power != null && power.isIgnoringBatteryOptimizations(getPackageName())) {
+            try {
+                startActivity(new Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS));
+                return;
+            } catch (RuntimeException ignored) {
+                /* fall through */
+            }
+        }
+        try {
+            startActivity(new Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.parse("package:" + getPackageName())));
+        } catch (RuntimeException ignored) {
+            try {
+                startActivity(new Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS));
+            } catch (RuntimeException again) {
+                startActivity(new Intent(Settings.ACTION_SETTINGS));
+            }
+        }
     }
 
     private void paintActions() {
@@ -782,6 +895,10 @@ public final class MainActivity extends Activity implements EqEngine.Listener {
     @Override
     protected void onActivityResult(int requestCode, int resultCode, Intent data) {
         super.onActivityResult(requestCode, resultCode, data);
+        if (requestCode == REQ_IMPORT && resultCode == RESULT_OK && data != null && data.getData() != null) {
+            readImport(data.getData());
+            return;
+        }
         if (requestCode != REQ_WALL || resultCode != RESULT_OK || data == null || data.getData() == null) return;
         Uri uri = data.getData();
         try (InputStream in = getContentResolver().openInputStream(uri)) {

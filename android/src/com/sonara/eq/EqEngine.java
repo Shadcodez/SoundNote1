@@ -200,7 +200,19 @@ final class EqEngine {
             float db = levelAt(prefs, (float) freq);
             if (db > peak) peak = db;
         }
+        float q = prefs.bandCount >= 31 ? 4.32f : 1.4f;
+        AutoEq.Entry auto = prefs.autoOn ? AutoEq.find(prefs.autoName) : null;
+        float impulse = Profiles.samplePeakDb(
+            prefs.bands,
+            Profiles.freqsFor(prefs.bandCount),
+            q,
+            prefs.bass * 0.1f,
+            prefs.clarity * Profiles.CLARITY_DB / 100f,
+            auto
+        );
+        if (impulse > peak) peak = impulse;
         if (mbcActive) peak += prefs.punch / 100f;
+        if (peak > 0.2f) peak += 1f;
         preampDb = Math.max(0f, peak);
     }
 
@@ -233,7 +245,7 @@ final class EqEngine {
         if (!prefs.autoOn) return db;
         AutoEq.Entry entry = AutoEq.find(prefs.autoName);
         if (entry == null) return db;
-        return db + Profiles.correctionDb(freq, entry.preamp, entry.gains);
+        return db + AutoEq.addedDb(freq, entry);
     }
 
     private void writeMbc(DynamicsProcessing effect, float punch) {

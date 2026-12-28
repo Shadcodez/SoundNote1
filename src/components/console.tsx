@@ -25,7 +25,7 @@ import {
   type Effects,
 } from "@/lib/audio/profiles";
 import { preampDb } from "@/lib/audio/response";
-import { findAuto, loadAutoEq, searchAuto } from "@/lib/audio/autoeq";
+import { findAuto, loadAutoEq, parseAutoText, rememberAuto, searchAuto } from "@/lib/audio/autoeq";
 import { useEqStore, type OutputId } from "@/lib/audio/store";
 import { LOOKS, mix, useLook, withAlpha } from "@/lib/look";
 
@@ -66,6 +66,10 @@ export function Console() {
   const [intro, setIntro] = useState(false);
   const [autoOpen, setAutoOpen] = useState(false);
   const [autoQuery, setAutoQuery] = useState("");
+  const [importOpen, setImportOpen] = useState(false);
+  const [importName, setImportName] = useState("");
+  const [importText, setImportText] = useState("");
+  const [importNote, setImportNote] = useState("");
   const [catalogReady, setCatalogReady] = useState(false);
 
   const [bypass, setBypass] = useState(false);
@@ -305,6 +309,13 @@ export function Console() {
               placeholder="Search headphones"
               className="h-9 w-full rounded-lg border border-border bg-bg px-3 text-sm text-fg"
             />
+            <button
+              type="button"
+              className="mt-2 h-8 rounded-full border border-border px-3 text-xs text-fg"
+              onClick={() => setImportOpen((open) => !open)}
+            >
+              Import
+            </button>
             <ul className="mt-2 max-h-56 overflow-auto">
               {searchAuto(autoQuery, 40).map((entry) => (
                 <li key={entry.name}>
@@ -322,6 +333,43 @@ export function Console() {
                 </li>
               ))}
             </ul>
+            {importOpen ? (
+              <div className="mt-2 grid gap-2">
+                <input
+                  value={importName}
+                  onChange={(event) => setImportName(event.target.value)}
+                  placeholder="Name"
+                  className="h-9 rounded-lg border border-border bg-bg px-3 text-sm text-fg"
+                />
+                <textarea
+                  value={importText}
+                  onChange={(event) => setImportText(event.target.value)}
+                  placeholder="Paste ParametricEQ or GraphicEQ"
+                  rows={5}
+                  className="rounded-lg border border-border bg-bg px-3 py-2 text-sm text-fg"
+                />
+                <button
+                  type="button"
+                  className="h-8 justify-self-start rounded-full bg-accent px-3 text-xs text-bg"
+                  onClick={() => {
+                    const parsed = parseAutoText(importName, importText);
+                    if (!parsed) {
+                      setImportNote("That text needs Preamp and Filter lines, or a GraphicEQ line.");
+                      return;
+                    }
+                    rememberAuto(parsed);
+                    setAuto(true, parsed.name);
+                    setImportNote("");
+                    setImportText("");
+                    setImportOpen(false);
+                    setAutoOpen(false);
+                  }}
+                >
+                  Add
+                </button>
+                {importNote ? <p className="text-[10px] text-muted">{importNote}</p> : null}
+              </div>
+            ) : null}
             <p className="mt-1 text-[10px] text-muted">
               {catalogReady ? "AutoEq by Jaakko Pasanen, MIT." : "Loading profiles."}
             </p>

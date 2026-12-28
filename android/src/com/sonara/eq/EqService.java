@@ -21,6 +21,7 @@ public final class EqService extends Service implements EqEngine.Listener {
     private EqEngine engine;
     private TonePlayer tone;
     private String routed = "";
+    private String headset = "";
 
     public static EqService get() {
         return instance;
@@ -66,6 +67,7 @@ public final class EqService extends Service implements EqEngine.Listener {
     @Override
     public void onChanged() {
         followRoute();
+        followHeadset();
         EqEngine.State state = engine.state();
         NotificationManager manager = (NotificationManager) getSystemService(NOTIFICATION_SERVICE);
         if (manager != null) manager.notify(NOTIFICATION, buildNotification(state));
@@ -100,6 +102,38 @@ public final class EqService extends Service implements EqEngine.Listener {
             stored.bass,
             stored.autoOn,
             stored.autoName
+        );
+        next.save(this);
+        engine.update(next);
+    }
+
+    private void followHeadset() {
+        if (engine == null) return;
+        String route = engine.state().route;
+        String device = Prefs.deviceOf(route);
+        if (device == null) {
+            headset = "";
+            return;
+        }
+        if (device.equals(headset)) return;
+        headset = device;
+        String saved = Prefs.headsetProfile(this, route);
+        if (saved == null || saved.isEmpty() || AutoEq.find(saved) == null) return;
+        Prefs live = Prefs.load(this);
+        if (live.autoOn && saved.equals(live.autoName)) return;
+        Prefs next = new Prefs(
+            live.power,
+            live.bypass,
+            live.preset,
+            live.bandCount,
+            live.bands,
+            live.clarity,
+            live.ambience,
+            live.punch,
+            live.width,
+            live.bass,
+            true,
+            saved
         );
         next.save(this);
         engine.update(next);

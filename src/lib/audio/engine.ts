@@ -2,7 +2,7 @@ import { renderDemoLoop } from "@/lib/audio/demo";
 import { BANDS, type Effects } from "@/lib/audio/profiles";
 import { CLARITY_DB, CLARITY_HZ, preampDb } from "@/lib/audio/response";
 import type { AutoProfile } from "@/lib/audio/autoeq";
-import { AUTO_HZ } from "@/lib/audio/autoeq";
+import { AUTO_HZ, graphicAt } from "@/lib/audio/autoeq";
 
 export type EngineSnapshot = {
   bands: number[];
@@ -51,6 +51,7 @@ export class PreviewEngine {
   private autoWet: GainNode | null = null;
   private autoPre: GainNode | null = null;
   private autoFilters: BiquadFilterNode[] = [];
+  private autoExtra: BiquadFilterNode[] = [];
   private punchBands: WaveShaperNode[] = [];
   private punchGain: GainNode[] = [];
   private makeup: GainNode | null = null;
@@ -305,7 +306,20 @@ export class PreviewEngine {
       return next;
     });
     clarity.connect(autoFilters[0]!);
-    autoFilters[autoFilters.length - 1]!.connect(autoPre);
+    const autoExtra = Array.from({ length: 12 }, () => {
+      const filter = ctx.createBiquadFilter();
+      filter.type = "peaking";
+      filter.frequency.value = 1000;
+      filter.Q.value = 0.707;
+      filter.gain.value = 0;
+      return filter;
+    });
+    autoFilters[autoFilters.length - 1]!.connect(autoExtra[0]!);
+    autoExtra.reduce((prev, next) => {
+      prev.connect(next);
+      return next;
+    });
+    autoExtra[autoExtra.length - 1]!.connect(autoPre);
     autoPre.connect(autoWet);
     const summer = ctx.createGain();
     autoDry.connect(summer);
@@ -433,6 +447,7 @@ export class PreviewEngine {
     this.autoWet = autoWet;
     this.autoPre = autoPre;
     this.autoFilters = autoFilters;
+    this.autoExtra = autoExtra;
     this.punchBands = punchBands;
     this.punchGain = punchGain;
     this.makeup = makeup;
@@ -475,9 +490,28 @@ export class PreviewEngine {
     const active = Boolean(snapshot.auto) && hear;
     this.autoDry.gain.setTargetAtTime(active ? 0 : 1, now, tau);
     this.autoWet.gain.setTargetAtTime(active ? 1 : 0, now, tau);
-    this.autoPre.gain.setTargetAtTime(active && snapshot.auto ? 10 ** (snapshot.auto.preamp / 20) : 1, now, tau);
+    const profile = active ? snapshot.auto ?? null : null;
+    const shaped = profile?.graphicHz && profile.graphicDb
+      ? AUTO_HZ.map((freq) => graphicAt(freq, profile.graphicHz ?? [], profile.graphicDb ?? []))
+      : profile?.gains ?? [];
+    const usePacked = Boolean(profile) && !(profile?.filters && profile.filters.length > 0);
+    this.autoPre.gain.setTargetAtTime(profile ? 10 ** (profile.preamp / 20) : 1, now, tau);
     this.autoFilters.forEach((filter, index) => {
-      filter.gain.setTargetAtTime(active && snapshot.auto ? snapshot.auto.gains[index] ?? 0 : 0, now, tau);
+      filter.type = "peaking";
+      filter.frequency.setTargetAtTime(AUTO_HZ[index] ?? 1000, now, tau);
+      filter.Q.setTargetAtTime(1.41, now, tau);
+      filter.gain.setTargetAtTime(usePacked ? shaped[index] ?? 0 : 0, now, tau);
+    });
+    this.autoExtra.forEach((filter, index) => {
+      const spec = profile?.filters?.[index];
+      if (!spec) {
+        filter.gain.setTargetAtTime(0, now, tau);
+        return;
+      }
+      filter.type = spec.type === "ls" ? "lowshelf" : spec.type === "hs" ? "highshelf" : "peaking";
+      filter.frequency.setTargetAtTime(spec.freq, now, tau);
+      filter.Q.setTargetAtTime(spec.q || 0.707, now, tau);
+      filter.gain.setTargetAtTime(spec.gain, now, tau);
     });
 
     const punch = snapshot.effects.punch / 100;

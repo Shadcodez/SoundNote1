@@ -140,6 +140,150 @@ final class Profiles {
         return (float) (20.0 * Math.log10(Math.max(mag, 1e-6)));
     }
 
+    /**
+     * Peak of a unit impulse through the same filters, in dB.
+     * A magnitude sweep misses the sample peak of a stacked shelf.
+     */
+    static float samplePeakDb(float[] gains, float[] centers, float q, float bassDb, float clarityDb, AutoEq.Entry auto) {
+        java.util.ArrayList<Biquad> chain = new java.util.ArrayList<>();
+        if (Math.abs(bassDb) >= 0.02f) chain.add(lowShelf(80.0, bassDb));
+        if (Math.abs(clarityDb) >= 0.02f) chain.add(highShelf(CLARITY_HZ, clarityDb));
+        int count = Math.min(gains.length, centers.length);
+        for (int i = 0; i < count; i++) {
+            if (Math.abs(gains[i]) < 0.02f) continue;
+            chain.add(peak(centers[i], q, gains[i]));
+        }
+        if (auto != null && auto.graphicHz == null) {
+            if (Math.abs(auto.preamp) >= 0.02f) chain.add(pureGain(auto.preamp));
+            if (auto.filters != null) {
+                for (AutoEq.Filter filter : auto.filters) {
+                    if (Math.abs(filter.gain) < 0.02f) continue;
+                    if (filter.kind == AutoEq.LOW_SHELF) chain.add(lowShelf(filter.freq, filter.gain));
+                    else if (filter.kind == AutoEq.HIGH_SHELF) chain.add(highShelf(filter.freq, filter.gain));
+                    else chain.add(peak(filter.freq, filter.q, filter.gain));
+                }
+            } else if (auto.gains != null) {
+                float[] hz = {31f, 62f, 125f, 250f, 500f, 1000f, 2000f, 4000f, 8000f, 16000f};
+                int bands = Math.min(hz.length, auto.gains.length);
+                for (int i = 0; i < bands; i++) {
+                    if (Math.abs(auto.gains[i]) < 0.02f) continue;
+                    chain.add(peak(hz[i], 1.41, auto.gains[i]));
+                }
+            }
+        }
+        if (chain.isEmpty()) return 0f;
+        float peak = 0f;
+        for (int i = 0; i < 8192; i++) {
+            double x = i == 0 ? 1.0 : 0.0;
+            for (int b = 0; b < chain.size(); b++) x = chain.get(b).step(x);
+            float abs = (float) Math.abs(x);
+            if (abs > peak) peak = abs;
+        }
+        if (peak < 1e-6f) return -120f;
+        return (float) (20.0 * Math.log10(peak));
+    }
+
+    static float graphicDb(float freq, float preamp, float[] hz, float[] db) {
+        if (hz == null || db == null || hz.length == 0 || db.length == 0) return preamp;
+        int n = Math.min(hz.length, db.length);
+        if (freq <= hz[0]) return preamp + db[0];
+        if (freq >= hz[n - 1]) return preamp + db[n - 1];
+        double logF = Math.log(Math.max(freq, 1f));
+        for (int i = 1; i < n; i++) {
+            if (freq > hz[i]) continue;
+            double a = Math.log(Math.max(hz[i - 1], 1f));
+            double b = Math.log(Math.max(hz[i], 1f));
+            double t = b <= a ? 0 : (logF - a) / (b - a);
+            return preamp + (float) (db[i - 1] + (db[i] - db[i - 1]) * t);
+        }
+        return preamp + db[n - 1];
+    }
+
+    private static Biquad peak(double f0, double q, double gainDb) {
+        double amp = Math.pow(10.0, gainDb / 40.0);
+        double w0 = 2.0 * Math.PI * f0 / 48000.0;
+        double cos = Math.cos(w0);
+        double alpha = Math.sin(w0) / (2.0 * Math.max(q, 0.05));
+        double b0 = 1 + alpha * amp;
+        double b1 = -2 * cos;
+        double b2 = 1 - alpha * amp;
+        double a0 = 1 + alpha / amp;
+        double a2 = 1 - alpha / amp;
+        return new Biquad(b0, b1, b2, a0, b1, a2);
+    }
+
+    private static Biquad lowShelf(double f0, double gainDb) {
+        return shelf(f0, gainDb, false);
+    }
+
+    private static Biquad highShelf(double f0, double gainDb) {
+        return shelf(f0, gainDb, true);
+    }
+
+    private static Biquad shelf(double f0, double gainDb, boolean high) {
+        double amp = Math.pow(10.0, gainDb / 40.0);
+        double w0 = 2.0 * Math.PI * f0 / 48000.0;
+        double cos = Math.cos(w0);
+        double alpha = Math.sin(w0) / (2.0 * 0.707);
+        double two = 2.0 * Math.sqrt(amp) * alpha;
+        double b0;
+        double b1;
+        double b2;
+        double a0;
+        double a1;
+        double a2;
+        if (high) {
+            b0 = amp * (amp + 1 + (amp - 1) * cos + two);
+            b1 = -2 * amp * (amp - 1 + (amp + 1) * cos);
+            b2 = amp * (amp + 1 + (amp - 1) * cos - two);
+            a0 = amp + 1 - (amp - 1) * cos + two;
+            a1 = 2 * (amp - 1 - (amp + 1) * cos);
+            a2 = amp + 1 - (amp - 1) * cos - two;
+        } else {
+            b0 = amp * (amp + 1 - (amp - 1) * cos + two);
+            b1 = 2 * amp * (amp - 1 - (amp + 1) * cos);
+            b2 = amp * (amp + 1 - (amp - 1) * cos - two);
+            a0 = amp + 1 + (amp - 1) * cos + two;
+            a1 = -2 * (amp - 1 + (amp + 1) * cos);
+            a2 = amp + 1 + (amp - 1) * cos - two;
+        }
+        return new Biquad(b0, b1, b2, a0, a1, a2);
+    }
+
+    private static Biquad pureGain(double gainDb) {
+        double g = Math.pow(10.0, gainDb / 20.0);
+        return new Biquad(g, 0, 0, 1, 0, 0);
+    }
+
+    private static final class Biquad {
+        final double b0;
+        final double b1;
+        final double b2;
+        final double a1;
+        final double a2;
+        double x1;
+        double x2;
+        double y1;
+        double y2;
+
+        Biquad(double b0, double b1, double b2, double a0, double a1, double a2) {
+            this.b0 = b0 / a0;
+            this.b1 = b1 / a0;
+            this.b2 = b2 / a0;
+            this.a1 = a1 / a0;
+            this.a2 = a2 / a0;
+        }
+
+        double step(double x) {
+            double y = b0 * x + b1 * x1 + b2 * x2 - a1 * y1 - a2 * y2;
+            x2 = x1;
+            x1 = x;
+            y2 = y1;
+            y1 = y;
+            return y;
+        }
+    }
+
     private static double peakMag(double freq, double f0, double q, double gainDb) {
         if (f0 <= 0 || q <= 0) return 1;
         double amp = Math.pow(10.0, gainDb / 40.0);

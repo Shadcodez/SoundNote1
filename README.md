@@ -4,7 +4,7 @@ SoundNote is an equalizer for Android. It sits on the phone's output mix, so it 
 
 There is also a browser page with the same controls. That page previews the sound in the browser. It does not equalize other programs on a computer.
 
-This project is not affiliated with any other equalizer.
+This project is not affiliated with FXSound or any other equalizer.
 
 ## Features
 
@@ -14,7 +14,7 @@ SoundNote attaches an `AudioEffect` at priority 0 to audio session 0, the output
 
 The faders are peaking filters: Q 1.4 on 10 bands, Q 4.32 on 31. Bass is an RBJ low shelf at 80 Hz, Q 0.707, from 0 to 10 dB. Clarity is an RBJ high shelf at 8 kHz, Q 0.707, from 0 to 4 dB. The phone samples that curve at 48 kHz. Each slice is the average of eight points spaced evenly in log frequency from its bottom edge to its top, stopping at 20 kHz. Slice edges are spaced evenly in log frequency from 20 Hz to 20 kHz, and the last edge is 48 kHz. Inside a slice the gain is flat. `BassBoost` stays off, so the shelf is the only low-end boost.
 
-Headroom is the highest of 128 points from 20 Hz to 20 kHz. When the expander is running, the Punch post-gain is added: 1 dB at full Punch, scaled by the slider. It is applied with `setInputGainAllChannelsTo`. The faders stay where they were set. One post-EQ band, cutoff 48 kHz, stays at 0 dB.
+Headroom is the higher of two checks: 128 points from 20 Hz to 20 kHz, and the peak of a unit impulse run through the same filters for 8192 samples at 48 kHz. When the expander is running, the Punch post-gain is added: 1 dB at full Punch, scaled by the slider. If that total is above 0.2 dB, one more decibel is cut so the limiter at −0.8 dB is not what catches AutoEq plus Bass. It is applied with `setInputGainAllChannelsTo`. The faders stay where they were set. A flat curve stays at 0 dB. One post-EQ band, cutoff 48 kHz, stays at 0 dB.
 
 Punch is a five-band downward expander. Cutoffs are 150 Hz, 500 Hz, 1.6 kHz, 5 kHz, and 48 kHz. At full setting the expansion ratios are 4.0, 2.2, 1.2, 1, and 1, with gates at −18, −24, −36, −90, and −90 dB. Attack is 3, 4, 8, 10, and 10 ms. Release is 55, 70, 90, 100, and 100 ms. The first two bands also get +1 dB and +0.35 dB after expansion. Lower settings scale the ratios, gates, and post-gain toward unity.
 
@@ -34,7 +34,7 @@ Punch in the browser is the same five-band downward expander: bands at 150 Hz, 5
 
 ### Controls
 
-Band count stays at 10 or 31 when a preset is chosen. A preset stores the 10-band shape; 31 bands are filled by log-frequency interpolation, in 0.5 dB steps, clamped to ±12 dB. Speaker, wired, and Bluetooth each keep their own curve. USB follows the wired curve. AutoEq is a separate headphone correction above Presets, off until you turn it on. It does not move the faders. The packed profiles are the fixed-band settings from [AutoEq](https://github.com/jaakkopasanen/AutoEq) by Jaakko Pasanen (MIT). Measurements come from the sources in that project, including oratory1990, Crinacle, Rtings, and Innerfidelity. Presets, the equalizer, effects, and the Bluetooth note collapse to one line. A readout under the title lists preset, equalizer, effects, and Bluetooth. It updates when a setting changes or the output changes. Tap it to hide it. Themes are Studio, Paper, Ink, Neon, Brass, Mint, and Retrowave, or colors set by hand. One wallpaper is stored in the app. Two sliders set how much of that image shows, and how opaque the panels are.
+Band count stays at 10 or 31 when a preset is chosen. A preset stores the 10-band shape; 31 bands are filled by log-frequency interpolation, in 0.5 dB steps, clamped to ±12 dB. Speaker, wired, and Bluetooth each keep their own curve. USB follows the wired curve. AutoEq is a separate headphone correction above Presets, off until you turn it on. It does not move the faders. The packed profiles are the fixed-band settings from [AutoEq](https://github.com/jaakkopasanen/AutoEq) by Jaakko Pasanen (MIT). Import accepts an EqualizerAPO ParametricEQ or GraphicEQ text file. When a Bluetooth device reports its name, the profile you leave on it is restored the next time that device connects. Measurements in the packed list come from the sources in that project, including oratory1990, Crinacle, Rtings, and Innerfidelity. Presets, the equalizer, effects, and the Bluetooth note collapse to one line. A readout under the title lists preset, equalizer, effects, and Bluetooth. It updates when a setting changes or the output changes. Tap it to hide it. Themes are Studio, Paper, Ink, Neon, Brass, Mint, and Retrowave, or colors set by hand. One wallpaper is stored in the app. Two sliders set how much of that image shows, and how opaque the panels are.
 
 ## Offered as is
 
