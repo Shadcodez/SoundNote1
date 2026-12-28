@@ -4,7 +4,7 @@ SoundNote is an equalizer for Android. It sits on the phone's output mix, so it 
 
 There is also a browser page with the same controls. That page previews the sound in the browser. It does not equalize other programs on a computer.
 
-This project is not affiliated with FXSound or any other equalizer.
+This project is not affiliated with any other equalizer.
 
 ## Offered as is
 
