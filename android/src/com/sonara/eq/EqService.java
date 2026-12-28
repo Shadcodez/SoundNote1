@@ -21,7 +21,6 @@ public final class EqService extends Service implements EqEngine.Listener {
     private EqEngine engine;
     private TonePlayer tone;
     private String routed = "";
-    private String headset = "";
 
     public static EqService get() {
         return instance;
@@ -67,17 +66,21 @@ public final class EqService extends Service implements EqEngine.Listener {
     @Override
     public void onChanged() {
         followRoute();
-        followHeadset();
         EqEngine.State state = engine.state();
         NotificationManager manager = (NotificationManager) getSystemService(NOTIFICATION_SERVICE);
         if (manager != null) manager.notify(NOTIFICATION, buildNotification(state));
     }
 
+    void reconsiderRoute() {
+        followRoute();
+    }
+
     private void followRoute() {
         if (engine == null) return;
-        String slot = Prefs.slotOf(engine.state().route);
-        if (slot.equals(routed)) return;
+        EqEngine.State state = engine.state();
         Prefs live = Prefs.load(this);
+        String slot = Prefs.slotOf(state.route, state.deviceId, live.btAuto);
+        if (slot.equals(routed)) return;
         if (!routed.isEmpty()) {
             Prefs.activeSlot = routed;
             live.save(this);
@@ -85,10 +88,33 @@ public final class EqService extends Service implements EqEngine.Listener {
         routed = slot;
         Prefs.activeSlot = slot;
         Prefs stored = Prefs.readSlot(this, slot);
-        if (stored == null) {
-            live.save(this);
+        if (stored != null) {
+            applySlot(live, stored);
             return;
         }
+        if (slot.startsWith("bt.") && live.btAuto) {
+            String match = AutoEq.matchDevice(state.deviceName);
+            if (match == null || AutoEq.find(match) == null) {
+                String legacy = Prefs.legacyProfile(this, state.deviceName);
+                if (legacy != null && AutoEq.find(legacy) != null) match = legacy;
+                else match = null;
+            }
+            if (match != null) {
+                Prefs base = Prefs.readSlot(this, "bluetooth");
+                Prefs seeded = base == null ? live : base;
+                applySlot(live, seeded.withAuto(true, match));
+                return;
+            }
+            Prefs generic = Prefs.readSlot(this, "bluetooth");
+            if (generic != null) {
+                applySlot(live, generic);
+                return;
+            }
+        }
+        live.save(this);
+    }
+
+    private void applySlot(Prefs live, Prefs stored) {
         Prefs next = new Prefs(
             live.power,
             live.bypass,
@@ -105,43 +131,8 @@ public final class EqService extends Service implements EqEngine.Listener {
             live.loudOn,
             live.loudRef,
             live.autoStack,
-            live.fine
-        );
-        next.save(this);
-        engine.update(next);
-    }
-
-    private void followHeadset() {
-        if (engine == null) return;
-        String route = engine.state().route;
-        String device = Prefs.deviceOf(route);
-        if (device == null) {
-            headset = "";
-            return;
-        }
-        if (device.equals(headset)) return;
-        headset = device;
-        String saved = Prefs.headsetProfile(this, route);
-        if (saved == null || saved.isEmpty() || AutoEq.find(saved) == null) return;
-        Prefs live = Prefs.load(this);
-        if (live.autoOn && saved.equals(live.autoName)) return;
-        Prefs next = new Prefs(
-            live.power,
-            live.bypass,
-            live.preset,
-            live.bandCount,
-            live.bands,
-            live.clarity,
-            live.ambience,
-            live.punch,
-            live.width,
-            live.bass,
-            true,
-            saved,
-            live.loudOn,
-            live.loudRef,
-            live.autoStack,
-            live.fine
+            live.fine,
+            live.btAuto
         );
         next.save(this);
         engine.update(next);

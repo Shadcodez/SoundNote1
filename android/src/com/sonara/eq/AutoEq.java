@@ -107,6 +107,98 @@ final class AutoEq {
         return null;
     }
 
+    static String matchDevice(String deviceName) {
+        String compact = compact(deviceName);
+        if (!strong(compact)) return null;
+        String best = null;
+        int bestScore = 0;
+        best = consider(custom, compact, best, bestScore);
+        bestScore = scoreOf(best, compact);
+        for (Entry entry : packed) {
+            int score = score(compact, entry.name);
+            if (score > bestScore) {
+                bestScore = score;
+                best = entry.name;
+            }
+        }
+        return bestScore >= 160 ? best : null;
+    }
+
+    static String compact(String value) {
+        if (value == null) return "";
+        StringBuilder out = new StringBuilder();
+        for (int i = 0; i < value.length(); i++) {
+            char c = Character.toLowerCase(value.charAt(i));
+            if (c >= 'a' && c <= 'z') out.append(c);
+            else if (c >= '0' && c <= '9') out.append(c);
+        }
+        return out.toString();
+    }
+
+    private static String consider(Entry[] source, String compact, String best, int bestScore) {
+        for (Entry entry : source) {
+            int score = score(compact, entry.name);
+            if (score > bestScore) {
+                bestScore = score;
+                best = entry.name;
+            }
+        }
+        return best;
+    }
+
+    private static int scoreOf(String name, String compact) {
+        return name == null ? 0 : score(compact, name);
+    }
+
+    private static int score(String deviceCompact, String entryName) {
+        String base = entryName;
+        int cut = base.indexOf(" · ");
+        if (cut > 0) base = base.substring(0, cut);
+        String entry = compact(base);
+        if (entry.isEmpty() || deviceCompact.isEmpty()) return 0;
+        if (entry.equals(deviceCompact)) return 300;
+        if (entry.contains(deviceCompact)) {
+            if (foreignDigit(entry, deviceCompact) || variantTail(entry, deviceCompact)) return 0;
+            int extra = entry.length() - deviceCompact.length();
+            if (extra > 16) return 0;
+            return 220 - extra;
+        }
+        return 0;
+    }
+
+    private static boolean strong(String compact) {
+        if (compact.length() >= 6) return true;
+        if (compact.length() < 4) return false;
+        for (int i = 0; i < compact.length(); i++) {
+            if (compact.charAt(i) >= '0' && compact.charAt(i) <= '9') return true;
+        }
+        return false;
+    }
+
+    private static boolean foreignDigit(String entry, String device) {
+        String entryDigits = digits(entry);
+        String deviceDigits = digits(device);
+        return !entryDigits.equals(deviceDigits);
+    }
+
+    private static String digits(String value) {
+        StringBuilder out = new StringBuilder();
+        for (int i = 0; i < value.length(); i++) {
+            char c = value.charAt(i);
+            if (c >= '0' && c <= '9') out.append(c);
+        }
+        return out.toString();
+    }
+
+    private static boolean variantTail(String entry, String device) {
+        int at = entry.indexOf(device);
+        if (at < 0) return false;
+        String rest = entry.substring(0, at) + entry.substring(at + device.length());
+        return rest.contains("pro") || rest.contains("plus") || rest.contains("ultra")
+            || rest.contains("max") || rest.contains("lite") || rest.contains("anc")
+            || rest.endsWith("fe") || rest.endsWith("se");
+    }
+
     static List<String> search(String query, int limit) {
         return search(query, "All", limit);
     }

@@ -723,7 +723,9 @@ export function Console() {
           <p className="text-sm leading-relaxed text-muted">
             Some phones send Bluetooth audio straight to the headset chip and skip every app’s EQ. If a
             headset ignores SoundNote, turn on Developer options, then Disable Bluetooth A2DP hardware offload,
-            and reconnect. After that, Bluetooth goes through the same mixer as the speaker.
+            and reconnect. After that, Bluetooth goes through the same mixer as the speaker. On the phone, each
+            headset keeps the curve and AutoEq profile you leave on it, and a matching packed profile turns on
+            the first time that headset connects.
           </p>
           <a
             href="/soundnote.apk"

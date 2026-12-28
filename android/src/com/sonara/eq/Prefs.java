@@ -22,8 +22,9 @@ final class Prefs {
     final int loudRef;
     final boolean autoStack;
     final boolean fine;
+    final boolean btAuto;
 
-    Prefs(boolean power, boolean bypass, String preset, int bandCount, float[] bands, int clarity, int ambience, int punch, int width, int bass, boolean autoOn, String autoName, boolean loudOn, int loudRef, boolean autoStack, boolean fine) {
+    Prefs(boolean power, boolean bypass, String preset, int bandCount, float[] bands, int clarity, int ambience, int punch, int width, int bass, boolean autoOn, String autoName, boolean loudOn, int loudRef, boolean autoStack, boolean fine, boolean btAuto) {
         this.power = power;
         this.bypass = bypass;
         this.preset = preset;
@@ -40,24 +41,37 @@ final class Prefs {
         this.loudRef = Math.max(40, Math.min(100, loudRef));
         this.autoStack = autoStack;
         this.fine = fine;
+        this.btAuto = btAuto;
     }
 
     Prefs derive(boolean power, boolean bypass, String preset, int bandCount, float[] bands, int clarity, int ambience, int punch, int width, int bass) {
-        return new Prefs(power, bypass, preset, bandCount, bands, clarity, ambience, punch, width, bass, autoOn, autoName, loudOn, loudRef, autoStack, fine);
+        return new Prefs(power, bypass, preset, bandCount, bands, clarity, ambience, punch, width, bass, autoOn, autoName, loudOn, loudRef, autoStack, fine, btAuto);
     }
 
     Prefs withAuto(boolean on, String name) {
-        return new Prefs(power, bypass, preset, bandCount, bands, clarity, ambience, punch, width, bass, on, name == null ? "" : name, loudOn, loudRef, autoStack, fine);
+        return new Prefs(power, bypass, preset, bandCount, bands, clarity, ambience, punch, width, bass, on, name == null ? "" : name, loudOn, loudRef, autoStack, fine, btAuto);
     }
 
     Prefs withTune(boolean loudOn, int loudRef, boolean autoStack, boolean fine) {
-        return new Prefs(power, bypass, preset, bandCount, bands, clarity, ambience, punch, width, bass, autoOn, autoName, loudOn, loudRef, autoStack, fine);
+        return new Prefs(power, bypass, preset, bandCount, bands, clarity, ambience, punch, width, bass, autoOn, autoName, loudOn, loudRef, autoStack, fine, btAuto);
+    }
+
+    Prefs withBt(boolean btAuto) {
+        return new Prefs(power, bypass, preset, bandCount, bands, clarity, ambience, punch, width, bass, autoOn, autoName, loudOn, loudRef, autoStack, fine, btAuto);
     }
 
     static String activeSlot = "speaker";
 
     static String slotOf(String route) {
-        if (route != null && route.startsWith("Bluetooth")) return "bluetooth";
+        return slotOf(route, "", false);
+    }
+
+    /** Per-headset slots are `bt.` plus the address. Without a name or with the switch off, every headset shares `bluetooth`. */
+    static String slotOf(String route, String deviceId, boolean perDevice) {
+        if (route != null && route.startsWith("Bluetooth")) {
+            if (perDevice && deviceId != null && !deviceId.isEmpty()) return "bt." + deviceId;
+            return "bluetooth";
+        }
         if (route != null && (route.startsWith("Wired") || route.startsWith("USB"))) return "wired";
         return "speaker";
     }
@@ -83,7 +97,8 @@ final class Prefs {
             p.getBoolean("loudOn", false),
             p.getInt("loudRef", 100),
             p.getBoolean("autoStack", true),
-            p.getBoolean("fine", false)
+            p.getBoolean("fine", false),
+            p.getBoolean("btAuto", true)
         );
     }
 
@@ -106,6 +121,7 @@ final class Prefs {
             .putInt("loudRef", loudRef)
             .putBoolean("autoStack", autoStack)
             .putBoolean("fine", fine)
+            .putBoolean("btAuto", btAuto)
             .putBoolean("has." + activeSlot, true)
             .putString(activeSlot + ".preset", preset)
             .putInt(activeSlot + ".bandCount", bandCount)
@@ -143,7 +159,8 @@ final class Prefs {
             p.getBoolean("loudOn", false),
             p.getInt("loudRef", 100),
             p.getBoolean("autoStack", true),
-            p.getBoolean("fine", false)
+            p.getBoolean("fine", false),
+            p.getBoolean("btAuto", true)
         );
     }
 
@@ -184,6 +201,11 @@ final class Prefs {
         String name = route.substring(cut + 3).trim();
         if (name.isEmpty()) return null;
         return name.length() > 80 ? name.substring(0, 80) : name;
+    }
+
+    static String legacyProfile(Context context, String deviceName) {
+        if (deviceName == null || deviceName.isEmpty()) return null;
+        return context.getSharedPreferences(NAME, Context.MODE_PRIVATE).getString("bt." + deviceName, null);
     }
 
     static void rememberHeadset(Context context, String route, boolean autoOn, String autoName) {

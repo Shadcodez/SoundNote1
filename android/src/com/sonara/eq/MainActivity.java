@@ -40,6 +40,7 @@ public final class MainActivity extends Activity implements EqEngine.Listener {
     private static final int REQ_NOTIFICATIONS = 7;
     private static final int REQ_WALL = 41;
     private static final int REQ_IMPORT = 42;
+    private static final int REQ_BT = 43;
 
     private int BG = 0xFF101114;
     private int SURFACE = 0xFF1A1D22;
@@ -71,6 +72,9 @@ public final class MainActivity extends Activity implements EqEngine.Listener {
     private TextView loudLabel;
     private Button stackButton;
     private Button fineButton;
+    private Switch deviceSwitch;
+    private TextView headsetView;
+    private Button nameButton;
     private final SeekBar[] effectBars = new SeekBar[5];
     private final java.util.ArrayList<Button> presetButtons = new java.util.ArrayList<>();
     private boolean painting;
@@ -191,15 +195,13 @@ public final class MainActivity extends Activity implements EqEngine.Listener {
         stackButton.setOnClickListener(v -> {
             if (painting) return;
             prefs = prefs.withTune(prefs.loudOn, prefs.loudRef, !prefs.autoStack, prefs.fine);
-            prefs.save(this);
-            push();
+            store();
             paint();
         });
         fineButton.setOnClickListener(v -> {
             if (painting) return;
             prefs = prefs.withTune(prefs.loudOn, prefs.loudRef, prefs.autoStack, !prefs.fine);
-            prefs.save(this);
-            push();
+            store();
             paint();
         });
         tune.addView(stackButton, weight());
@@ -213,8 +215,7 @@ public final class MainActivity extends Activity implements EqEngine.Listener {
         loudSwitch.setOnCheckedChangeListener((button, checked) -> {
             if (painting) return;
             prefs = prefs.withTune(checked, prefs.loudRef, prefs.autoStack, prefs.fine);
-            prefs.save(this);
-            push();
+            store();
             paint();
         });
         loudRow.addView(loudSwitch);
@@ -231,8 +232,7 @@ public final class MainActivity extends Activity implements EqEngine.Listener {
                 loudLabel.setText("Flat at " + ref + "% volume");
                 if (!fromUser || painting) return;
                 prefs = prefs.withTune(prefs.loudOn, ref, prefs.autoStack, prefs.fine);
-                prefs.save(MainActivity.this);
-                push();
+                store();
             }
             @Override public void onStartTrackingTouch(SeekBar seekBar) {}
             @Override public void onStopTrackingTouch(SeekBar seekBar) { paint(); }
@@ -269,6 +269,33 @@ public final class MainActivity extends Activity implements EqEngine.Listener {
         root.addView(fold("fx", "Effects", fxSummary(), true, fx));
 
         LinearLayout help = column(8);
+        headsetView = text("Connect a headset to keep a profile for it.", 14, FG, true);
+        help.addView(headsetView);
+        LinearLayout deviceRow = row();
+        deviceRow.setGravity(Gravity.CENTER_VERTICAL);
+        deviceRow.addView(text("Load each headset", 13, FG, true), weight());
+        deviceSwitch = new Switch(this);
+        deviceSwitch.setOnCheckedChangeListener((button, checked) -> {
+            if (painting) return;
+            prefs = prefs.withBt(checked);
+            store();
+            EqService service = EqService.get();
+            if (service != null) service.reconsiderRoute();
+            paint();
+        });
+        deviceRow.addView(deviceSwitch);
+        help.addView(deviceRow);
+        help.addView(text(
+            "The curve and AutoEq profile you leave on a headset come back when that headset connects. The first time its name matches a packed profile, that profile turns on. Off makes every headset share one Bluetooth curve.",
+            13, MUTED, false
+        ));
+        nameButton = button("Allow headset name");
+        nameButton.setOnClickListener(v -> {
+            if (Build.VERSION.SDK_INT >= 31) {
+                requestPermissions(new String[] {Manifest.permission.BLUETOOTH_CONNECT}, REQ_BT);
+            }
+        });
+        help.addView(nameButton);
         help.addView(text(
             "Speaker and wired headphones go through this mixer. Bluetooth does too, unless the phone offloads audio straight to the headset chip. If a headset ignores the EQ, open developer options and enable Disable Bluetooth A2DP hardware offload, then reconnect.",
             14, MUTED, false
@@ -279,14 +306,13 @@ public final class MainActivity extends Activity implements EqEngine.Listener {
         battery.setOnClickListener(v -> askBattery());
         help.addView(dev);
         help.addView(battery);
-        root.addView(fold("bluetooth", "Bluetooth", "Speaker, wired, and Bluetooth", false, help));
+        root.addView(fold("bluetooth", "Bluetooth", "Each headset", false, help));
         root.addView(fold("settings", "Settings", settingsSummary(), false, settingsBody()));
 
         powerButton.setOnClickListener(v -> togglePower());
         bypassButton.setOnClickListener(v -> {
             prefs = copy(prefs.power, !prefs.bypass);
-            prefs.save(this);
-            push();
+            store();
             paint();
         });
         toneButton.setOnClickListener(v -> toggleTone());
@@ -303,7 +329,7 @@ public final class MainActivity extends Activity implements EqEngine.Listener {
         EqService service = EqService.get();
         if (service != null && service.engine() != null) {
             service.engine().addListener(this);
-            seenSlot = Prefs.slotOf(service.engine().state().route);
+            seenSlot = Prefs.slotOf(service.engine().state().route, service.engine().state().deviceId, prefs.btAuto);
         }
         paint();
     }
@@ -321,7 +347,7 @@ public final class MainActivity extends Activity implements EqEngine.Listener {
             EqService service = EqService.get();
             String slot = service == null || service.engine() == null
                 ? seenSlot
-                : Prefs.slotOf(service.engine().state().route);
+                : Prefs.slotOf(service.engine().state().route, service.engine().state().deviceId, prefs.btAuto);
             if (!slot.equals(seenSlot)) {
                 seenSlot = slot;
                 Prefs next = Prefs.load(this);
@@ -359,6 +385,7 @@ public final class MainActivity extends Activity implements EqEngine.Listener {
     private void togglePower() {
         boolean next = !prefs.power;
         prefs = copy(next, prefs.bypass);
+        bindSlot();
         prefs.save(this);
         if (next) {
             if (Build.VERSION.SDK_INT >= 33
@@ -385,6 +412,23 @@ public final class MainActivity extends Activity implements EqEngine.Listener {
     private void push() {
         EqService service = EqService.get();
         if (service != null && service.engine() != null && prefs.power) service.engine().update(prefs);
+    }
+
+    private void bindSlot() {
+        EqService service = EqService.get();
+        if (service == null || service.engine() == null) return;
+        EqEngine.State state = service.engine().state();
+        Prefs.activeSlot = Prefs.slotOf(state.route, state.deviceId, prefs.btAuto);
+    }
+
+    private void store() {
+        bindSlot();
+        prefs.save(this);
+        EqService service = EqService.get();
+        if (service != null && service.engine() != null) {
+            Prefs.rememberHeadset(this, service.engine().state().route, prefs.autoOn, prefs.autoName);
+        }
+        push();
     }
 
     private void toggleTone() {
@@ -446,9 +490,7 @@ public final class MainActivity extends Activity implements EqEngine.Listener {
             return;
         }
         prefs = prefs.withAuto(checked, prefs.autoName);
-        rememberAuto();
-        prefs.save(this);
-        push();
+        store();
         paint();
     }
 
@@ -532,9 +574,7 @@ public final class MainActivity extends Activity implements EqEngine.Listener {
 
     private void applyAuto(String name) {
         prefs = prefs.withAuto(true, name);
-        rememberAuto();
-        prefs.save(this);
-        push();
+        store();
         paint();
     }
 
@@ -558,12 +598,6 @@ public final class MainActivity extends Activity implements EqEngine.Listener {
         if (text == null) return "";
         String value = text.toString();
         return value.length() > 200000 ? value.substring(0, 200000) : value;
-    }
-
-    private void rememberAuto() {
-        EqService service = EqService.get();
-        String route = service != null && service.engine() != null ? service.engine().state().route : "";
-        Prefs.rememberHeadset(this, route, prefs.autoOn, prefs.autoName);
     }
 
     private void openAutoImport(String initial) {
@@ -689,6 +723,7 @@ public final class MainActivity extends Activity implements EqEngine.Listener {
                 detailView.setText("Turn SoundNote on. Leave the notification up so the mixer stays attached to speaker, wired, and Bluetooth output.");
             }
             paintReadout(null);
+            paintHeadset(null);
             return;
         }
         EqEngine.State state = service.engine().state();
@@ -697,7 +732,38 @@ public final class MainActivity extends Activity implements EqEngine.Listener {
         detailView.setText(state.detail == null || state.detail.isEmpty()
             ? "Processing the system mix."
             : state.detail);
+        paintHeadset(state);
         paintReadout(service.engine());
+    }
+
+    private void paintHeadset(EqEngine.State state) {
+        if (deviceSwitch != null && deviceSwitch.isChecked() != prefs.btAuto) {
+            boolean was = painting;
+            painting = true;
+            deviceSwitch.setChecked(prefs.btAuto);
+            painting = was;
+        }
+        if (headsetView != null) {
+            boolean bluetooth = state != null && state.route != null && state.route.startsWith("Bluetooth");
+            if (!bluetooth) {
+                headsetView.setText(prefs.btAuto
+                    ? "Connect a headset to keep a profile for it."
+                    : "Every headset shares one Bluetooth curve.");
+            } else if (state.deviceName == null || state.deviceName.isEmpty()) {
+                headsetView.setText("Bluetooth is connected. This phone has not reported the headset name.");
+            } else if (prefs.autoOn && prefs.autoName != null && !prefs.autoName.isEmpty()) {
+                headsetView.setText(state.deviceName + " · " + prefs.autoName);
+            } else {
+                headsetView.setText(state.deviceName + " · no headphone profile yet");
+            }
+        }
+        if (nameButton != null) {
+            boolean bluetooth = state != null && state.route != null && state.route.startsWith("Bluetooth");
+            boolean unnamed = state == null || state.deviceName == null || state.deviceName.isEmpty();
+            boolean need = bluetooth && unnamed && Build.VERSION.SDK_INT >= 31
+                && checkSelfPermission(Manifest.permission.BLUETOOTH_CONNECT) != PackageManager.PERMISSION_GRANTED;
+            nameButton.setVisibility(need ? View.VISIBLE : View.GONE);
+        }
     }
 
     private void paintReadout(EqEngine engine) {
@@ -723,8 +789,7 @@ public final class MainActivity extends Activity implements EqEngine.Listener {
             bandReadout[i].setText(db(bands[i]));
         }
         prefs = prefs.derive(prefs.power, prefs.bypass, "custom", prefs.bandCount, bands, prefs.clarity, prefs.ambience, prefs.punch, prefs.width, prefs.bass);
-        prefs.save(this);
-        push();
+        store();
     }
 
     private void commitEffect(int index, int value) {
@@ -735,16 +800,14 @@ public final class MainActivity extends Activity implements EqEngine.Listener {
         int width = index == 3 ? value : prefs.width;
         int bass = index == 4 ? value : prefs.bass;
         prefs = prefs.derive(prefs.power, prefs.bypass, "custom", prefs.bandCount, prefs.bands, clarity, ambience, punch, width, bass);
-        prefs.save(this);
-        push();
+        store();
     }
 
     private void applyPreset(Profiles.Preset preset) {
         int kept = prefs.bandCount;
         float[] bands = Profiles.resample(preset.bands, Profiles.BANDS_10, Profiles.freqsFor(kept));
         prefs = prefs.derive(prefs.power, false, preset.id, kept, bands, preset.clarity, preset.ambience, preset.punch, preset.width, preset.bass);
-        prefs.save(this);
-        push();
+        store();
         paint();
     }
 
@@ -1262,8 +1325,7 @@ public final class MainActivity extends Activity implements EqEngine.Listener {
             bands = Profiles.resample(prefs.bands, Profiles.freqsFor(prefs.bandCount), Profiles.freqsFor(count));
         }
         prefs = prefs.derive(prefs.power, prefs.bypass, prefs.preset, count, bands, prefs.clarity, prefs.ambience, prefs.punch, prefs.width, prefs.bass);
-        prefs.save(this);
-        push();
+        store();
         recreate();
     }
 

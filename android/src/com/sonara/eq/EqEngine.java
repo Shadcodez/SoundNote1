@@ -36,6 +36,8 @@ final class EqEngine {
         boolean expander;
         float headroom;
         String route = "Speaker";
+        String deviceId = "";
+        String deviceName = "";
         String engine = "Starting";
         String detail = "";
     }
@@ -99,8 +101,9 @@ final class EqEngine {
         public void run() {
             if (!open) return;
             boolean offload = offloadActive();
+            String previousId = state.deviceId;
             String route = describeRoute();
-            boolean routeChanged = offload != state.offload || !route.equals(state.route);
+            boolean routeChanged = offload != state.offload || !route.equals(state.route) || !state.deviceId.equals(previousId);
             if (routeChanged) {
                 state.offload = offload;
                 state.route = route;
@@ -633,7 +636,11 @@ final class EqEngine {
         if (prefs == null || !prefs.power) return "Off";
         boolean bluetooth = state.route != null && state.route.startsWith("Bluetooth");
         if (!bluetooth) return "Off";
-        return state.offload ? "Needs developer setting" : "On";
+        if (state.offload) return "Needs developer setting";
+        if (state.deviceName == null || state.deviceName.isEmpty()) return "On";
+        String name = state.deviceName;
+        if (name.length() > 18) name = name.substring(0, 17) + "…";
+        return "On · " + name;
     }
 
     private String supportDetail(Prefs prefs) {
@@ -726,17 +733,17 @@ final class EqEngine {
                 best = device;
             }
         }
-        if (best == null || bestRank <= 0) return "Speaker";
-        String name = "";
-        try {
-            CharSequence product = best.getProductName();
-            name = product == null ? "" : product.toString().trim();
-        } catch (SecurityException ignored) {
-            name = "";
+        if (best == null || bestRank <= 0) {
+            state.deviceId = "";
+            state.deviceName = "";
+            return "Speaker";
         }
+        Headset.Heard heard = Headset.identify(context, best);
+        state.deviceId = heard == null ? "" : heard.key;
+        state.deviceName = heard == null ? "" : heard.name;
         String kind = kind(best.getType());
-        if (name.isEmpty() || name.equalsIgnoreCase(kind)) return kind;
-        return kind + " · " + name;
+        if (state.deviceName.isEmpty() || state.deviceName.equalsIgnoreCase(kind)) return kind;
+        return kind + " · " + state.deviceName;
     }
 
     private static int rank(int type) {
