@@ -1,6 +1,8 @@
 import { renderDemoLoop } from "@/lib/audio/demo";
 import { BANDS, type Effects } from "@/lib/audio/profiles";
 import { CLARITY_DB, CLARITY_HZ, preampDb } from "@/lib/audio/response";
+import type { AutoProfile } from "@/lib/audio/autoeq";
+import { AUTO_HZ } from "@/lib/audio/autoeq";
 
 export type EngineSnapshot = {
   bands: number[];
@@ -10,6 +12,7 @@ export type EngineSnapshot = {
   power: boolean;
   volume: number;
   bypass: boolean;
+  auto?: AutoProfile | null;
 };
 
 function expandCurve(ratio: number, gateDb: number): Float32Array<ArrayBuffer> {
@@ -44,6 +47,10 @@ export class PreviewEngine {
   private chainQ = 0;
   private bass: BiquadFilterNode | null = null;
   private clarity: BiquadFilterNode | null = null;
+  private autoDry: GainNode | null = null;
+  private autoWet: GainNode | null = null;
+  private autoPre: GainNode | null = null;
+  private autoFilters: BiquadFilterNode[] = [];
   private punchBands: WaveShaperNode[] = [];
   private punchGain: GainNode[] = [];
   private makeup: GainNode | null = null;
@@ -278,10 +285,36 @@ export class PreviewEngine {
     clarity.gain.value = 0;
     bass.connect(clarity);
 
+    const autoDry = ctx.createGain();
+    const autoWet = ctx.createGain();
+    const autoPre = ctx.createGain();
+    autoDry.gain.value = 1;
+    autoWet.gain.value = 0;
+    autoPre.gain.value = 1;
+    const autoFilters = AUTO_HZ.map((freq) => {
+      const filter = ctx.createBiquadFilter();
+      filter.type = "peaking";
+      filter.frequency.value = freq;
+      filter.Q.value = 1.41;
+      filter.gain.value = 0;
+      return filter;
+    });
+    clarity.connect(autoDry);
+    autoFilters.reduce((prev, next) => {
+      prev.connect(next);
+      return next;
+    });
+    clarity.connect(autoFilters[0]!);
+    autoFilters[autoFilters.length - 1]!.connect(autoPre);
+    autoPre.connect(autoWet);
+    const summer = ctx.createGain();
+    autoDry.connect(summer);
+    autoWet.connect(summer);
+
     const makeup = ctx.createGain();
     const punchBands: WaveShaperNode[] = [];
     const punchGain: GainNode[] = [];
-    let source: AudioNode = clarity;
+    let source: AudioNode = summer;
     for (const stage of PUNCH_BANDS) {
       const low = ctx.createBiquadFilter();
       low.type = "lowpass";
@@ -396,6 +429,10 @@ export class PreviewEngine {
     this.bands = filters;
     this.bass = bass;
     this.clarity = clarity;
+    this.autoDry = autoDry;
+    this.autoWet = autoWet;
+    this.autoPre = autoPre;
+    this.autoFilters = autoFilters;
     this.punchBands = punchBands;
     this.punchGain = punchGain;
     this.makeup = makeup;
@@ -407,11 +444,12 @@ export class PreviewEngine {
 
   private push(snapshot: EngineSnapshot) {
     const ctx = this.ctx;
-    if (!ctx || !this.master || !this.dry || !this.wet || !this.trim || !this.bass || !this.clarity || this.punchBands.length === 0 || !this.makeup || !this.side || !this.send || !this.feedbackL || !this.feedbackR) {
+    if (!ctx || !this.master || !this.dry || !this.wet || !this.trim || !this.bass || !this.clarity || this.punchBands.length === 0 || !this.makeup || !this.side || !this.send || !this.feedbackL || !this.feedbackR || !this.autoDry || !this.autoWet || !this.autoPre) {
       return;
     }
     const now = ctx.currentTime;
     const tau = 0.02;
+    const hear = snapshot.power && !snapshot.bypass;
     this.ensureChain(snapshot.freqs, snapshot.q);
     snapshot.bands.forEach((gain, index) => {
       this.bands[index]?.gain.setTargetAtTime(gain, now, tau);
@@ -430,8 +468,17 @@ export class PreviewEngine {
       snapshot.effects.clarity,
       ctx.sampleRate,
       snapshot.effects.punch,
+      hear ? snapshot.auto ?? null : null,
     );
     this.trim.gain.setTargetAtTime(10 ** (-cut / 20), now, tau);
+
+    const active = Boolean(snapshot.auto) && hear;
+    this.autoDry.gain.setTargetAtTime(active ? 0 : 1, now, tau);
+    this.autoWet.gain.setTargetAtTime(active ? 1 : 0, now, tau);
+    this.autoPre.gain.setTargetAtTime(active && snapshot.auto ? 10 ** (snapshot.auto.preamp / 20) : 1, now, tau);
+    this.autoFilters.forEach((filter, index) => {
+      filter.gain.setTargetAtTime(active && snapshot.auto ? snapshot.auto.gains[index] ?? 0 : 0, now, tau);
+    });
 
     const punch = snapshot.effects.punch / 100;
     PUNCH_BANDS.forEach((stage, index) => {
@@ -451,7 +498,6 @@ export class PreviewEngine {
     this.feedbackL.gain.setTargetAtTime(fb, now, tau);
     this.feedbackR.gain.setTargetAtTime(fb, now, tau);
 
-    const hear = snapshot.power && !snapshot.bypass;
     this.dry.gain.setTargetAtTime(hear ? 0 : 1, now, 0.012);
     this.wet.gain.setTargetAtTime(hear ? 1 : 0, now, 0.012);
     this.master.gain.setTargetAtTime(snapshot.volume / 100, now, tau);

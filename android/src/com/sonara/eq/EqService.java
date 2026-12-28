@@ -48,7 +48,7 @@ public final class EqService extends Service implements EqEngine.Listener {
     public int onStartCommand(Intent intent, int flags, int startId) {
         if (intent != null && ACTION_STOP.equals(intent.getAction())) {
             Prefs current = Prefs.load(this);
-            new Prefs(false, current.bypass, current.preset, current.bandCount, current.bands, current.clarity, current.ambience, current.punch, current.width, current.bass).save(this);
+            current.derive(false, current.bypass, current.preset, current.bandCount, current.bands, current.clarity, current.ambience, current.punch, current.width, current.bass).save(this);
             stopSelf();
             return START_NOT_STICKY;
         }
@@ -97,7 +97,9 @@ public final class EqService extends Service implements EqEngine.Listener {
             stored.ambience,
             stored.punch,
             stored.width,
-            stored.bass
+            stored.bass,
+            stored.autoOn,
+            stored.autoName
         );
         next.save(this);
         engine.update(next);

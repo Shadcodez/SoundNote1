@@ -27,13 +27,22 @@ type Curve = {
   bandCount: BandCount;
   effects: Effects;
   presetId: string;
+  autoOn?: boolean;
+  autoName?: string;
 };
 
 const initialBands = [...(BUILTIN_PRESETS[1]?.bands ?? [0, 0, 0, 0, 0, 0, 0, 0, 0, 0])];
 const initialEffects = { ...(BUILTIN_PRESETS[1]?.effects ?? ZERO_EFFECTS) };
 
-function curveFrom(bands: number[], bandCount: BandCount, effects: Effects, presetId: string): Curve {
-  return { bands: bands.slice(), bandCount, effects: { ...effects }, presetId };
+function curveFrom(
+  bands: number[],
+  bandCount: BandCount,
+  effects: Effects,
+  presetId: string,
+  autoOn = false,
+  autoName = "",
+): Curve {
+  return { bands: bands.slice(), bandCount, effects: { ...effects }, presetId, autoOn, autoName };
 }
 
 function remember(current: EqState, patch: Partial<EqState>): Partial<EqState> {
@@ -41,11 +50,13 @@ function remember(current: EqState, patch: Partial<EqState>): Partial<EqState> {
   const bandCount = patch.bandCount ?? current.bandCount;
   const effects = patch.effects ?? current.effects;
   const presetId = patch.presetId ?? current.presetId;
+  const autoOn = patch.autoOn ?? current.autoOn;
+  const autoName = patch.autoName ?? current.autoName;
   return {
     ...patch,
     outputs: {
       ...current.outputs,
-      [current.output]: curveFrom(bands, bandCount, effects, presetId),
+      [current.output]: curveFrom(bands, bandCount, effects, presetId, autoOn, autoName),
     },
   };
 }
@@ -60,6 +71,8 @@ type EqState = {
   custom: Profile[];
   output: OutputId;
   outputs: Record<OutputId, Curve>;
+  autoOn: boolean;
+  autoName: string;
   source: SourceKind;
   fileName: string;
   message: string;
@@ -69,6 +82,7 @@ type EqState = {
   setVolume: (volume: number) => void;
   setBandCount: (count: BandCount) => void;
   setOutput: (output: OutputId) => void;
+  setAuto: (autoOn: boolean, autoName?: string) => void;
   applyPreset: (id: string) => void;
   saveCustom: (name: string) => void;
   deleteCustom: (id: string) => void;
@@ -107,6 +121,8 @@ export const useEqStore = create<EqState>()(
       presetId: "music",
       custom: [],
       output: "speaker",
+      autoOn: false,
+      autoName: "",
       outputs: {
         speaker: curveFrom(initialBands, 10, initialEffects, "music"),
         wired: curveFrom(initialBands, 10, initialEffects, "music"),
@@ -141,8 +157,11 @@ export const useEqStore = create<EqState>()(
       },
       setOutput: (output) => {
         if (output === get().output) return;
-        const outputs = { ...get().outputs, [get().output]: curveFrom(get().bands, get().bandCount, get().effects, get().presetId) };
-        const next = outputs[output] ?? curveFrom(get().bands, get().bandCount, get().effects, get().presetId);
+        const outputs = {
+          ...get().outputs,
+          [get().output]: curveFrom(get().bands, get().bandCount, get().effects, get().presetId, get().autoOn, get().autoName),
+        };
+        const next = outputs[output] ?? curveFrom(get().bands, get().bandCount, get().effects, get().presetId, false, "");
         set({
           output,
           outputs,
@@ -150,8 +169,13 @@ export const useEqStore = create<EqState>()(
           bandCount: next.bandCount,
           effects: { ...next.effects },
           presetId: next.presetId,
+          autoOn: next.autoOn ?? false,
+          autoName: next.autoName ?? "",
           message: `${output === "speaker" ? "Speaker" : output === "wired" ? "Wired" : "Bluetooth"} curve loaded.`,
         });
+      },
+      setAuto: (autoOn, autoName) => {
+        set(remember(get(), { autoOn, autoName: autoName ?? get().autoName }));
       },
       applyPreset: (id) => {
         const preset =
@@ -219,6 +243,8 @@ export const useEqStore = create<EqState>()(
         custom: state.custom,
         output: state.output,
         outputs: state.outputs,
+        autoOn: state.autoOn,
+        autoName: state.autoName,
       }),
     },
   ),

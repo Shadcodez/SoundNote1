@@ -25,6 +25,7 @@ import {
   type Effects,
 } from "@/lib/audio/profiles";
 import { preampDb } from "@/lib/audio/response";
+import { findAuto, loadAutoEq, searchAuto } from "@/lib/audio/autoeq";
 import { useEqStore, type OutputId } from "@/lib/audio/store";
 import { LOOKS, mix, useLook, withAlpha } from "@/lib/look";
 
@@ -59,7 +60,13 @@ export function Console() {
   const setTransport = useEqStore((s) => s.setTransport);
   const output = useEqStore((s) => s.output);
   const setOutput = useEqStore((s) => s.setOutput);
+  const autoOn = useEqStore((s) => s.autoOn);
+  const autoName = useEqStore((s) => s.autoName);
+  const setAuto = useEqStore((s) => s.setAuto);
   const [intro, setIntro] = useState(false);
+  const [autoOpen, setAutoOpen] = useState(false);
+  const [autoQuery, setAutoQuery] = useState("");
+  const [catalogReady, setCatalogReady] = useState(false);
 
   const [bypass, setBypass] = useState(false);
   const [naming, setNaming] = useState(false);
@@ -96,11 +103,21 @@ export function Console() {
     };
     void useEqStore.persist.rehydrate().then(fill);
     if (window.localStorage.getItem("soundnote-intro") !== "1") setIntro(true);
+    void loadAutoEq().then(() => setCatalogReady(true));
   }, []);
 
   useEffect(() => {
-    getEngine().apply({ bands, freqs: freqsFor(bandCount), q: qFor(bandCount), effects, power, volume, bypass });
-  }, [bands, effects, power, volume, bypass, bandCount]);
+    getEngine().apply({
+      bands,
+      freqs: freqsFor(bandCount),
+      q: qFor(bandCount),
+      effects,
+      power,
+      volume,
+      bypass,
+      auto: autoOn ? findAuto(autoName) : null,
+    });
+  }, [bands, effects, power, volume, bypass, bandCount, autoOn, autoName, catalogReady]);
 
   async function run(task: () => Promise<void>, next: () => void) {
     setBusy(true);
@@ -138,6 +155,8 @@ export function Console() {
     }
   }, [look.look, look.wallpaper, look.veil, look.panel]);
 
+  const correction = autoOn ? findAuto(autoName) : null;
+  const head = preampDb(bands, freqsFor(bandCount), qFor(bandCount), effects.bass, effects.clarity, 48000, effects.punch, correction);
   const playing = source === "demo" || source === "file" || source === "mic" || source === "tone";
   const activePreset =
     BUILTIN_PRESETS.find((preset) => preset.id === presetId) ?? custom.find((preset) => preset.id === presetId);
@@ -246,17 +265,68 @@ export function Console() {
         <div className="flex items-center justify-between gap-3 px-4 pt-3">
           <div>
             <p className="text-xs tracking-wide text-muted uppercase">Response</p>
-            {!bypass && power && preampDb(bands, freqsFor(bandCount), qFor(bandCount), effects.bass, effects.clarity, 48000, effects.punch) >= 0.25 ? (
-              <p className="text-[11px] text-muted">
-                Headroom {formatDb(-preampDb(bands, freqsFor(bandCount), qFor(bandCount), effects.bass, effects.clarity, 48000, effects.punch))} dB
-              </p>
+            {!bypass && power && head >= 0.25 ? (
+              <p className="text-[11px] text-muted">Headroom {formatDb(-head)} dB</p>
             ) : null}
           </div>
           <p className="truncate text-sm text-fg">{bypass || !power ? "Bypassed" : message}</p>
         </div>
         <div className="h-44 sm:h-56">
-          <Stage bands={bands} centers={freqsFor(bandCount)} q={qFor(bandCount)} bass={effects.bass} clarity={effects.clarity} live={playing && power && !bypass} />
+          <Stage bands={bands} centers={freqsFor(bandCount)} q={qFor(bandCount)} bass={effects.bass} clarity={effects.clarity} live={playing && power && !bypass} auto={correction} />
         </div>
+      </section>
+
+      <section className="rounded-2xl border border-border bg-surface px-4 py-3">
+        <div className="flex items-center gap-3">
+          <button type="button" className="min-w-0 flex-1 text-left" onClick={() => setAutoOpen((open) => !open)}>
+            <p className="text-sm font-semibold">AutoEq</p>
+            <p className="truncate text-xs text-muted">{autoOn && autoName ? autoName : "Off"}</p>
+          </button>
+          <button
+            type="button"
+            aria-pressed={autoOn}
+            onClick={() => {
+              if (!autoOn && !autoName) {
+                setAutoOpen(true);
+                return;
+              }
+              setAuto(!autoOn, autoName);
+            }}
+            className={`h-9 shrink-0 rounded-full px-4 text-xs font-medium ${autoOn ? "bg-accent text-bg" : "border border-border text-fg"}`}
+          >
+            {autoOn ? "On" : "Off"}
+          </button>
+        </div>
+        {autoOpen ? (
+          <div className="mt-3">
+            <input
+              value={autoQuery}
+              onChange={(event) => setAutoQuery(event.target.value)}
+              placeholder="Search headphones"
+              className="h-9 w-full rounded-lg border border-border bg-bg px-3 text-sm text-fg"
+            />
+            <ul className="mt-2 max-h-56 overflow-auto">
+              {searchAuto(autoQuery, 40).map((entry) => (
+                <li key={entry.name}>
+                  <button
+                    type="button"
+                    className="w-full truncate px-1 py-1.5 text-left text-sm text-fg hover:text-accent"
+                    onClick={() => {
+                      setAuto(true, entry.name);
+                      setAutoOpen(false);
+                      setAutoQuery("");
+                    }}
+                  >
+                    {entry.name}
+                  </button>
+                </li>
+              ))}
+            </ul>
+            <p className="mt-1 text-[10px] text-muted">
+              {catalogReady ? "AutoEq by Jaakko Pasanen, MIT." : "Loading profiles."}
+            </p>
+          </div>
+        ) : null}
       </section>
 
       <Fold

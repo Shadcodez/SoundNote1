@@ -1,3 +1,6 @@
+import type { AutoProfile } from "@/lib/audio/autoeq";
+import { AUTO_HZ } from "@/lib/audio/autoeq";
+
 type Coeffs = { b0: number; b1: number; b2: number; a1: number; a2: number };
 
 function peaking(fs: number, f0: number, q: number, gainDb: number): Coeffs {
@@ -73,11 +76,12 @@ export function preampDb(
   clarity = 0,
   fs = 48000,
   punch = 0,
+  auto: AutoProfile | null = null,
 ): number {
   const n = 128;
   const freqs = Array.from({ length: n }, (_, i) => 20 * (20000 / 20) ** (i / (n - 1)));
   let peak = 0;
-  for (const db of responseDb(freqs, bands, centers, q, bass, clarity, fs)) {
+  for (const db of responseDb(freqs, bands, centers, q, bass, clarity, fs, auto)) {
     if (db > peak) peak = db;
   }
   const post = Math.max(0, Math.min(100, punch)) / 100;
@@ -92,13 +96,17 @@ export function responseDb(
   bass: number,
   clarity = 0,
   fs = 48000,
+  auto: AutoProfile | null = null,
 ): number[] {
   const filters = centers.map((f0, i) => peaking(fs, f0, q, bands[i] ?? 0));
   const shelf = lowshelf(fs, 80, (bass / 100) * 10);
   const air = highshelf(fs, CLARITY_HZ, (clarity / 100) * CLARITY_DB);
+  const extra = auto ? AUTO_HZ.map((f0, i) => peaking(fs, f0, 1.41, auto.gains[i] ?? 0)) : [];
+  const preamp = auto ? 10 ** (auto.preamp / 20) : 1;
   return freqs.map((freq) => {
-    let mag = magnitude(shelf, freq, fs) * magnitude(air, freq, fs);
+    let mag = magnitude(shelf, freq, fs) * magnitude(air, freq, fs) * preamp;
     for (const filter of filters) mag *= magnitude(filter, freq, fs);
+    for (const filter of extra) mag *= magnitude(filter, freq, fs);
     return 20 * Math.log10(Math.max(mag, 1e-6));
   });
 }

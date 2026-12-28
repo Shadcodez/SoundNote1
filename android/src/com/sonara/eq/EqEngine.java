@@ -107,6 +107,7 @@ final class EqEngine {
 
     EqEngine(Context context) {
         this.context = context.getApplicationContext();
+        AutoEq.load(this.context);
         this.audioManager = (AudioManager) this.context.getSystemService(Context.AUDIO_SERVICE);
     }
 
@@ -228,7 +229,11 @@ final class EqEngine {
         float q = prefs.bandCount >= 31 ? 4.32f : 1.4f;
         float bassDb = prefs.bass * 0.1f;
         float clarityDb = prefs.clarity * Profiles.CLARITY_DB / 100f;
-        return Profiles.targetDb(freq, prefs.bands, Profiles.freqsFor(prefs.bandCount), q, bassDb, clarityDb);
+        float db = Profiles.targetDb(freq, prefs.bands, Profiles.freqsFor(prefs.bandCount), q, bassDb, clarityDb);
+        if (!prefs.autoOn) return db;
+        AutoEq.Entry entry = AutoEq.find(prefs.autoName);
+        if (entry == null) return db;
+        return db + Profiles.correctionDb(freq, entry.preamp, entry.gains);
     }
 
     private void writeMbc(DynamicsProcessing effect, float punch) {

@@ -16,8 +16,10 @@ final class Prefs {
     final int punch;
     final int width;
     final int bass;
+    final boolean autoOn;
+    final String autoName;
 
-    Prefs(boolean power, boolean bypass, String preset, int bandCount, float[] bands, int clarity, int ambience, int punch, int width, int bass) {
+    Prefs(boolean power, boolean bypass, String preset, int bandCount, float[] bands, int clarity, int ambience, int punch, int width, int bass, boolean autoOn, String autoName) {
         this.power = power;
         this.bypass = bypass;
         this.preset = preset;
@@ -28,6 +30,12 @@ final class Prefs {
         this.punch = punch;
         this.width = width;
         this.bass = bass;
+        this.autoOn = autoOn;
+        this.autoName = autoName == null ? "" : autoName;
+    }
+
+    Prefs derive(boolean power, boolean bypass, String preset, int bandCount, float[] bands, int clarity, int ambience, int punch, int width, int bass) {
+        return new Prefs(power, bypass, preset, bandCount, bands, clarity, ambience, punch, width, bass, autoOn, autoName);
     }
 
     static String activeSlot = "speaker";
@@ -53,7 +61,9 @@ final class Prefs {
             p.getInt("ambience", music.ambience),
             p.getInt("punch", music.punch),
             p.getInt("width", music.width),
-            p.getInt("bass", music.bass)
+            p.getInt("bass", music.bass),
+            p.getBoolean("autoOn", false),
+            p.getString("autoName", "")
         );
     }
 
@@ -70,6 +80,8 @@ final class Prefs {
             .putInt("punch", punch)
             .putInt("width", width)
             .putInt("bass", bass)
+            .putBoolean("autoOn", autoOn)
+            .putString("autoName", autoName)
             .putBoolean("has." + activeSlot, true)
             .putString(activeSlot + ".preset", preset)
             .putInt(activeSlot + ".bandCount", bandCount)
@@ -79,6 +91,8 @@ final class Prefs {
             .putInt(activeSlot + ".punch", punch)
             .putInt(activeSlot + ".width", width)
             .putInt(activeSlot + ".bass", bass)
+            .putBoolean(activeSlot + ".autoOn", autoOn)
+            .putString(activeSlot + ".autoName", autoName)
             .apply();
     }
 
@@ -99,7 +113,9 @@ final class Prefs {
             p.getInt(slot + ".ambience", music.ambience),
             p.getInt(slot + ".punch", music.punch),
             p.getInt(slot + ".width", music.width),
-            p.getInt(slot + ".bass", music.bass)
+            p.getInt(slot + ".bass", music.bass),
+            p.getBoolean(slot + ".autoOn", false),
+            p.getString(slot + ".autoName", "")
         );
     }
 

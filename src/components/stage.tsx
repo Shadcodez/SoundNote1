@@ -1,6 +1,7 @@
 import { useEffect, useRef } from "react";
 import { getEngine } from "@/lib/audio/engine";
 import { responseDb } from "@/lib/audio/response";
+import type { AutoProfile } from "@/lib/audio/autoeq";
 
 const POINTS = 96;
 const BARS = 48;
@@ -25,6 +26,7 @@ export function Stage({
   bass,
   clarity,
   live,
+  auto = null,
 }: {
   bands: number[];
   centers: number[];
@@ -32,6 +34,7 @@ export function Stage({
   bass: number;
   clarity: number;
   live: boolean;
+  auto?: AutoProfile | null;
 }) {
   const svgRef = useRef<SVGSVGElement>(null);
   const pathRef = useRef<SVGPathElement>(null);
@@ -41,12 +44,14 @@ export function Stage({
   const qRef = useRef(q);
   const bassRef = useRef(bass);
   const clarityRef = useRef(clarity);
+  const autoRef = useRef(auto);
   const liveRef = useRef(live);
   bandsRef.current = bands;
   centersRef.current = centers;
   qRef.current = q;
   bassRef.current = bass;
   clarityRef.current = clarity;
+  autoRef.current = auto;
   liveRef.current = live;
 
   useEffect(() => {
@@ -62,7 +67,16 @@ export function Stage({
         svg.setAttribute("viewBox", `0 0 ${width} ${height}`);
 
         const freqs = Array.from({ length: POINTS }, (_, i) => 24 * (20000 / 24) ** (i / (POINTS - 1)));
-        const curve = responseDb(freqs, bandsRef.current, centersRef.current, qRef.current, bassRef.current, clarityRef.current);
+        const curve = responseDb(
+          freqs,
+          bandsRef.current,
+          centersRef.current,
+          qRef.current,
+          bassRef.current,
+          clarityRef.current,
+          48000,
+          autoRef.current,
+        );
         path.setAttribute(
           "d",
           curve

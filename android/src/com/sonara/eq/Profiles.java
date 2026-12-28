@@ -127,6 +127,19 @@ final class Profiles {
         return (float) (20.0 * Math.log10(Math.max(mag, 1e-6)));
     }
 
+    /** Fixed-band headphone correction, in dB. Ten octave peaking filters plus a preamp. */
+    static float correctionDb(float freq, float preamp, float[] gains) {
+        if (gains == null) return 0f;
+        double mag = Math.pow(10.0, preamp / 20.0);
+        float[] hz = {31f, 62f, 125f, 250f, 500f, 1000f, 2000f, 4000f, 8000f, 16000f};
+        int n = Math.min(hz.length, gains.length);
+        for (int i = 0; i < n; i++) {
+            if (Math.abs(gains[i]) < 0.02f) continue;
+            mag *= peakMag(freq, hz[i], 1.41, gains[i]);
+        }
+        return (float) (20.0 * Math.log10(Math.max(mag, 1e-6)));
+    }
+
     private static double peakMag(double freq, double f0, double q, double gainDb) {
         if (f0 <= 0 || q <= 0) return 1;
         double amp = Math.pow(10.0, gainDb / 40.0);

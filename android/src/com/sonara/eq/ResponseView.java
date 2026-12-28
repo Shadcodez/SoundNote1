@@ -17,6 +17,9 @@ public final class ResponseView extends View {
     private float q = 1.4f;
     private int bass;
     private int clarity;
+    private boolean autoOn;
+    private float autoPreamp;
+    private float[] autoGains;
 
     public ResponseView(Context context) {
         super(context);
@@ -45,6 +48,13 @@ public final class ResponseView extends View {
         this.q = q;
         this.bass = bass;
         this.clarity = clarity;
+        invalidate();
+    }
+
+    void setAuto(boolean on, float preamp, float[] gains) {
+        this.autoOn = on;
+        this.autoPreamp = preamp;
+        this.autoGains = gains;
         invalidate();
     }
 
@@ -77,6 +87,8 @@ public final class ResponseView extends View {
     private double responseDb(double freq) {
         float bassDb = bass * 0.1f;
         float clarityDb = clarity * Profiles.CLARITY_DB / 100f;
-        return Profiles.targetDb((float) freq, bands, centers, q, bassDb, clarityDb);
+        double db = Profiles.targetDb((float) freq, bands, centers, q, bassDb, clarityDb);
+        if (!autoOn || autoGains == null) return db;
+        return db + Profiles.correctionDb((float) freq, autoPreamp, autoGains);
     }
 }
