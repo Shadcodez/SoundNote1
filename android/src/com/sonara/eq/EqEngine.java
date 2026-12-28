@@ -438,7 +438,7 @@ final class EqEngine {
         try {
             LoudnessEnhancer enhancer = new LoudnessEnhancer(SESSION);
             enhancer.setTargetGain(Math.max(0, Math.min(800, prefs.punch * 8)));
-            enhancer.setEnabled(prefs.punch > 0);
+            enhancer.setEnabled(prefs.punch > 0 && dynamics == null);
             loudness = enhancer;
         } catch (RuntimeException ignored) {
             loudness = null;
@@ -451,6 +451,62 @@ final class EqEngine {
         } catch (RuntimeException ignored) {
             reverb = null;
         }
+    }
+
+    String report() {
+        Prefs prefs = current;
+        return "Preset     " + presetLine(prefs) + "\n"
+            + "EQ         " + eqLine(prefs) + "\n"
+            + "Effects    " + effectsLine(prefs) + "\n"
+            + "Bluetooth  " + bluetoothLine(prefs);
+    }
+
+    private String presetLine(Prefs prefs) {
+        if (prefs == null || !prefs.power || prefs.bypass) return "Off";
+        if (prefs.preset == null || "custom".equals(prefs.preset)) return "Custom";
+        Profiles.Preset preset = Profiles.byId(prefs.preset);
+        if (!preset.id.equals(prefs.preset)) return "Custom";
+        return "On · " + preset.name;
+    }
+
+    private String eqLine(Prefs prefs) {
+        if (prefs == null || !prefs.power || prefs.bypass) return "Off";
+        if (!state.attached) return "Unable";
+        if (!state.hasControl) return "No control";
+        if (equalizer != null) return "Defaulting to bands";
+        return "On";
+    }
+
+    private String effectsLine(Prefs prefs) {
+        if (prefs == null || !prefs.power || prefs.bypass || !state.attached) return "Off";
+        boolean want = prefs.clarity > 0 || prefs.bass > 0 || prefs.punch > 0 || prefs.width > 0 || prefs.ambience > 0;
+        if (!want) return "Off";
+        StringBuilder notes = new StringBuilder();
+        if (prefs.punch > 0 && !mbcActive) addNote(notes, dynamics == null && loudness != null ? "Punch defaulting" : "Punch refused");
+        if (prefs.width > 0 && !widthLive()) addNote(notes, "Width refused");
+        if (prefs.ambience > 0 && reverb == null) addNote(notes, "Ambience refused");
+        return notes.length() == 0 ? "On" : notes.toString();
+    }
+
+    private boolean widthLive() {
+        if (virtualizer == null) return false;
+        try {
+            return virtualizer.getStrengthSupported() && virtualizer.getEnabled();
+        } catch (RuntimeException ignored) {
+            return false;
+        }
+    }
+
+    private static void addNote(StringBuilder notes, String note) {
+        if (notes.length() > 0) notes.append(" · ");
+        notes.append(note);
+    }
+
+    private String bluetoothLine(Prefs prefs) {
+        if (prefs == null || !prefs.power) return "Off";
+        boolean bluetooth = state.route != null && state.route.startsWith("Bluetooth");
+        if (!bluetooth) return "Off";
+        return state.offload ? "Needs developer setting" : "On";
     }
 
     private String supportDetail(Prefs prefs) {

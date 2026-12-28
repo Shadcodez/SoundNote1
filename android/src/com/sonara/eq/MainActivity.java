@@ -44,6 +44,8 @@ public final class MainActivity extends Activity implements EqEngine.Listener {
     private TextView routeView;
     private TextView engineView;
     private TextView detailView;
+    private TextView readoutView;
+    private boolean readoutOpen;
     private Button powerButton;
     private Button bypassButton;
     private Button toneButton;
@@ -74,30 +76,52 @@ public final class MainActivity extends Activity implements EqEngine.Listener {
         ScrollView scroll = new ScrollView(this);
         scroll.setFillViewport(true);
         scroll.setBackground(Appearance.background(this, BG, appearance.veil));
-        LinearLayout root = column(20);
-        root.setPadding(dp(20), dp(20), dp(20), dp(32));
+        LinearLayout root = column(16);
+        root.setPadding(dp(20), dp(10), dp(20), dp(32));
         scroll.addView(root);
 
-        TextView title = text("SoundNote", 28, FG, true);
-        TextView subtitle = text("Equalizer for everything this phone plays", 14, MUTED, false);
-        LinearLayout hero = row();
-        hero.setPadding(0, dp(4), 0, dp(4));
-        LinearLayout titles = column(4);
+        readoutOpen = appearance.open(this, "readout", true);
+        TextView title = text("SoundNote", 22, FG, true);
+        TextView subtitle = text("Equalizer for everything this phone plays", 11, MUTED, false);
+        readoutView = text("Status", 10, FG, true);
+        readoutView.setTypeface(Typeface.MONOSPACE, Typeface.BOLD);
+        readoutView.setLineSpacing(0f, 1.05f);
+        readoutView.setIncludeFontPadding(false);
+        LinearLayout readout = column(0);
+        GradientDrawable readoutBg = new GradientDrawable();
+        readoutBg.setColor(SURFACE);
+        readoutBg.setCornerRadius(dp(8));
+        stroke(readoutBg);
+        readout.setBackground(readoutBg);
+        readout.setPadding(dp(6), dp(4), dp(6), dp(4));
+        readout.addView(readoutView);
+        readout.setOnClickListener(v -> {
+            readoutOpen = !readoutOpen;
+            appearance.setOpen(this, "readout", readoutOpen);
+            paintStatus();
+        });
+        LinearLayout titles = column(2);
         titles.addView(title);
         titles.addView(subtitle);
+        LinearLayout.LayoutParams readoutLp = new LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        readoutLp.topMargin = dp(4);
+        titles.addView(readout, readoutLp);
+        LinearLayout hero = row();
+        hero.setGravity(Gravity.CENTER_VERTICAL);
         hero.addView(titles, weight());
 
-        LinearLayout stack = column(8);
+        LinearLayout stack = column(6);
         powerButton = button("On");
         bypassButton = button("Bypass");
         toneButton = button("Test tone");
         for (Button item : new Button[] {powerButton, bypassButton, toneButton}) {
-            item.setMinHeight(dp(40));
-            item.setPadding(dp(8), 0, dp(8), 0);
-            item.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
+            item.setMinHeight(dp(34));
+            item.setPadding(dp(4), 0, dp(4), 0);
+            item.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
             stack.addView(item);
         }
-        LinearLayout.LayoutParams stackLp = new LinearLayout.LayoutParams(dp(112), LinearLayout.LayoutParams.WRAP_CONTENT);
+        LinearLayout.LayoutParams stackLp = new LinearLayout.LayoutParams(dp(88), LinearLayout.LayoutParams.WRAP_CONTENT);
         stackLp.leftMargin = dp(8);
         hero.addView(stack, stackLp);
         root.addView(hero);
@@ -332,6 +356,7 @@ public final class MainActivity extends Activity implements EqEngine.Listener {
             if (!prefs.power) {
                 detailView.setText("Turn SoundNote on. Leave the notification up so the mixer stays attached to speaker, wired, and Bluetooth output.");
             }
+            paintReadout(null);
             return;
         }
         EqEngine.State state = service.engine().state();
@@ -340,6 +365,22 @@ public final class MainActivity extends Activity implements EqEngine.Listener {
         detailView.setText(state.detail == null || state.detail.isEmpty()
             ? "Processing the system mix."
             : state.detail);
+        paintReadout(service.engine());
+    }
+
+    private void paintReadout(EqEngine engine) {
+        if (readoutView == null) return;
+        if (!readoutOpen) {
+            readoutView.setText("Status");
+            readoutView.setTextColor(ACCENT);
+            return;
+        }
+        readoutView.setTextColor(FG);
+        if (!prefs.power || engine == null) {
+            readoutView.setText("Preset     Off\nEQ         Off\nEffects    Off\nBluetooth  Off");
+            return;
+        }
+        readoutView.setText(engine.report());
     }
 
     private void commitBands() {

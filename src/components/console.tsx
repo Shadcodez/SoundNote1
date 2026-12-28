@@ -73,6 +73,7 @@ export function Console() {
   const [fxOpen, toggleFx] = useOpen("fx", true);
   const [btOpen, toggleBt] = useOpen("bluetooth", false);
   const [settingsOpen, toggleSettings] = useOpen("settings", false);
+  const [statusOpen, toggleStatus] = useOpen("readout", true);
 
   useEffect(() => {
     const fill = () => {
@@ -151,9 +152,16 @@ export function Console() {
             <span className="grid size-8 shrink-0 place-items-center rounded-lg bg-accent text-bg" aria-hidden>
               <Speaker className="size-4" />
             </span>
-            <h1 className="truncate text-xl font-semibold tracking-tight">SoundNote</h1>
+            <h1 className="truncate text-lg font-semibold tracking-tight">SoundNote</h1>
           </div>
-          <p className="mt-1 text-sm text-muted">10 or 31 band system equalizer. Hear it here first.</p>
+          <p className="text-[11px] leading-tight text-muted">Equalizer for everything this phone plays</p>
+          <button
+            type="button"
+            onClick={toggleStatus}
+            className="mt-1 w-full whitespace-pre-line rounded-lg border border-border bg-surface px-1.5 py-1 text-left font-mono text-[10px] leading-tight font-semibold text-fg"
+          >
+            {statusOpen ? previewStatus({ power, bypass, presetId, presetName: activePreset?.name, effects, output }) : <span className="text-accent">Status</span>}
+          </button>
           <div className="mt-2 flex gap-1">
             {(["speaker", "wired", "bluetooth"] as OutputId[]).map((id) => (
               <button
@@ -170,12 +178,12 @@ export function Console() {
             ))}
           </div>
         </div>
-        <div className="flex w-28 shrink-0 flex-col gap-2">
+        <div className="flex w-24 shrink-0 flex-col gap-1.5">
           <button
             type="button"
             aria-pressed={power}
             onClick={() => setPower(!power)}
-            className={`h-11 rounded-full text-sm font-medium ${power ? "bg-accent text-bg" : "bg-surface text-fg"}`}
+            className={`h-9 rounded-full text-xs font-medium ${power ? "bg-accent text-bg" : "bg-surface text-fg"}`}
           >
             {power ? "On" : "Off"}
           </button>
@@ -183,7 +191,7 @@ export function Console() {
             type="button"
             aria-pressed={bypass}
             onClick={() => setBypass((value) => !value)}
-            className={`h-11 rounded-full text-sm ${
+            className={`h-9 rounded-full text-xs ${
               bypass ? "bg-accent text-bg" : "border border-border bg-surface text-fg"
             }`}
           >
@@ -204,7 +212,7 @@ export function Console() {
                 () => setTransport("tone", "", "Test tone is running through the mixer."),
               );
             }}
-            className={`h-11 rounded-full text-sm ${
+            className={`h-9 rounded-full text-xs ${
               source === "tone" ? "bg-accent text-bg" : "border border-border bg-surface text-fg"
             }`}
           >
@@ -668,6 +676,34 @@ export function Console() {
       () => setTransport("file", file.name, `Playing ${file.name}.`),
     );
   }
+}
+
+function previewStatus(input: {
+  power: boolean;
+  bypass: boolean;
+  presetId: string;
+  presetName?: string;
+  effects: Effects;
+  output: OutputId;
+}) {
+  const live = input.power && !input.bypass;
+  const preset = !live ? "Off" : input.presetId === "custom" || !input.presetName ? "Custom" : `On · ${input.presetName}`;
+  const eq = live ? "On" : "Off";
+  const want =
+    input.effects.clarity > 0 ||
+    input.effects.bass > 0 ||
+    input.effects.punch > 0 ||
+    input.effects.width > 0 ||
+    input.effects.ambience > 0;
+  let effects = "Off";
+  if (live && want) {
+    const notes: string[] = [];
+    if (input.effects.width > 0) notes.push("Width preview");
+    if (input.effects.ambience > 0) notes.push("Ambience preview");
+    effects = notes.length === 0 ? "On" : notes.join(" · ");
+  }
+  const bluetooth = !input.power ? "Off" : input.output === "bluetooth" ? "Preview" : "Off";
+  return `Preset     ${preset}\nEQ         ${eq}\nEffects    ${effects}\nBluetooth  ${bluetooth}`;
 }
 
 function useOpen(key: string, initial: boolean) {

@@ -4,7 +4,7 @@ SoundNote is an equalizer for Android. It sits on the phone's output mix, so it 
 
 There is also a browser page with the same controls. That page previews the sound in the browser. It does not equalize other programs on a computer.
 
-This project is not affiliated with any other equalizer.
+This project is not affiliated with FXSound or any other equalizer.
 
 ## Features
 
@@ -34,18 +34,18 @@ Punch in the browser is the same five-band downward expander: bands at 150 Hz, 5
 
 ### Controls
 
-Band count stays at 10 or 31 when a preset is chosen. A preset stores the 10-band shape; 31 bands are filled by log-frequency interpolation, in 0.5 dB steps, clamped to ±12 dB. Speaker, wired, and Bluetooth each keep their own curve. USB follows the wired curve. Presets, the equalizer, effects, and the Bluetooth note collapse to one line. Themes are Studio, Paper, Ink, Neon, Brass, Mint, and Retrowave, or colors set by hand. One wallpaper is stored in the app. Two sliders set how much of that image shows, and how opaque the panels are.
+Band count stays at 10 or 31 when a preset is chosen. A preset stores the 10-band shape; 31 bands are filled by log-frequency interpolation, in 0.5 dB steps, clamped to ±12 dB. Speaker, wired, and Bluetooth each keep their own curve. USB follows the wired curve. Presets, the equalizer, effects, and the Bluetooth note collapse to one line. A readout under the title lists preset, equalizer, effects, and Bluetooth. It updates when a setting changes or the output changes. Tap it to hide it. Themes are Studio, Paper, Ink, Neon, Brass, Mint, and Retrowave, or colors set by hand. One wallpaper is stored in the app. Two sliders set how much of that image shows, and how opaque the panels are.
 
 ## Offered as is
 
-This code is offered as is. There is no warranty. The MIT License in [LICENSE](https://github.com/Shadcodez/SoundNote1/blob/main/LICENSE) is the full permission and the full limit of liability. 
+This code is offered as is. There is no warranty. The MIT License in [LICENSE](https://github.com/Shadcodez/SoundNote1/blob/main/LICENSE) is the full permission and the full limit of liability.
 
 ## Use the Android app
 
 1. Install `public/soundnote.apk` (or the APK you built). You may need to allow installs from your browser or file app.
 2. Open SoundNote and tap **On**. Leave the notification up. That keeps the mixer attached.
 3. Pick a preset, or move the bands yourself. **10** and **31** stay where you set them when you pick a preset. Speaker, a wired connection, and Bluetooth each remember the curve you leave on them.
-4. **Bypass** compares the original sound. **Test tone** plays a note through the mixer.
+4. **Bypass** compares the original sound. **Test tone** plays a note through the mixer. The readout under the title says what attached. **Defaulting to bands** means the phone refused the multiband mixer. **Needs developer setting** appears only while Bluetooth audio is playing offloaded.
 5. **Punch** expands the low end: the hit stays and the tail drops. **Clarity** is the high shelf, **Bass** is the low shelf. **Ambience** and **Width** are the other effects.
 6. Settings holds themes (including Mint, Neon, Brass, and Retrowave), custom colors, one wallpaper, how strongly the photo shows, and how transparent the panels are.
 
