@@ -46,12 +46,12 @@ This code is offered as is. There is no warranty. The MIT License in [LICENSE](h
 2. Open SoundNote and tap **On**. Leave the notification up. That keeps the mixer attached.
 3. Pick a preset, or move the bands yourself. **10** and **31** stay where you set them when you pick a preset.
 4. **Bypass** compares the original sound. **Test tone** plays a note through the mixer.
-5. **Punch** expands the low end: the hit stays, the tail drops. It does not compress the hit. **Clarity**, **Ambience**, **Width**, and **Bass** are the other effects.
+5. **Punch** expands the low end: the hit stays and the tail drops. **Clarity** is the high shelf, **Bass** is the low shelf. **Ambience** and **Width** are the other effects.
 6. Settings holds themes (including Mint, Neon, Brass, and Retrowave), custom colors, one wallpaper, how strongly the photo shows, and how transparent the panels are.
 
 If a Bluetooth headset ignores the EQ, turn on Developer options → **Disable Bluetooth A2DP hardware offload**, then reconnect the headset. Also exempt SoundNote from battery optimization so the phone does not kill the mixer.
 
-The status line says **expander** when the phone accepted Android's dynamics effect. If it says the expander was rejected, the phone is using its older built-in equalizer instead.
+The status line shows the band count. It adds **expander** when the multiband stage is running, and the headroom when that cut is at least 0.25 dB. A coarser grid shows its slice count. **Device equalizer** means the dynamics effect was refused. If only the expander was refused, the detail line says so.
 
 ## Use the browser preview
 

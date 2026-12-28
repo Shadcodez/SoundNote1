@@ -1,27 +1,35 @@
 #!/bin/sh
 set -eu
-SDK=/tmp/android-sdk
+HERE=$(CDPATH= cd -- "$(dirname "$0")" && pwd)
+ROOT=$(CDPATH= cd -- "$HERE/.." && pwd)
+SDK=${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}
+if [ -z "$SDK" ] && [ -d /tmp/android-sdk ]; then
+  SDK=/tmp/android-sdk
+fi
+if [ -z "$SDK" ] || [ ! -f "$SDK/platforms/android-34/android.jar" ]; then
+  echo "Set ANDROID_HOME to an SDK with platforms/android-34 and build-tools/34.0.0" >&2
+  exit 1
+fi
 BT=$SDK/build-tools/34.0.0
 PLATFORM=$SDK/platforms/android-34/android.jar
-ROOT=/workspace/android
-OUT=/tmp/sonara-build
+OUT=${TMPDIR:-/tmp}/soundnote-build
 rm -rf "$OUT"
 mkdir -p "$OUT/compiled" "$OUT/classes" "$OUT/dex"
 
 "$BT/aapt2" compile -o "$OUT/compiled" \
-  "$ROOT/res/drawable/ic_launcher.xml" \
-  "$ROOT/res/drawable/ic_stat.xml"
+  "$HERE/res/drawable/ic_launcher.xml" \
+  "$HERE/res/drawable/ic_stat.xml"
 
 "$BT/aapt2" link -o "$OUT/unsigned.apk" \
   -I "$PLATFORM" \
-  --manifest "$ROOT/AndroidManifest.xml" \
+  --manifest "$HERE/AndroidManifest.xml" \
   --java "$OUT/gen" \
   --min-sdk-version 26 \
   --target-sdk-version 34 \
   -R "$OUT/compiled"/*.flat
 
 javac -encoding UTF-8 -source 11 -target 11 -classpath "$PLATFORM" -d "$OUT/classes" \
-  $(find "$ROOT/src" "$OUT/gen" -name '*.java')
+  $(find "$HERE/src" "$OUT/gen" -name '*.java')
 
 "$BT/d8" --min-api 26 --lib "$PLATFORM" --output "$OUT/dex" \
   $(find "$OUT/classes" -name '*.class')
@@ -36,18 +44,19 @@ PY
 
 "$BT/zipalign" -f -p 4 "$OUT/withdex.apk" "$OUT/aligned.apk"
 
-if [ ! -f /tmp/sonara.keystore ]; then
-  keytool -genkeypair -keystore /tmp/sonara.keystore -storepass sonaraeq -keypass sonaraeq \
-    -alias sonara -keyalg RSA -keysize 2048 -validity 10000 \
-    -dname "CN=Sonara, O=Sonara, C=US"
+KS=$HERE/.keystore
+if [ ! -f "$KS" ]; then
+  keytool -genkeypair -keystore "$KS" -storepass soundnote -keypass soundnote \
+    -alias soundnote -keyalg RSA -keysize 2048 -validity 10000 \
+    -dname "CN=SoundNote, O=SoundNote, C=US"
 fi
 
 "$BT/apksigner" sign \
-  --ks /tmp/sonara.keystore \
-  --ks-pass pass:sonaraeq \
-  --key-pass pass:sonaraeq \
-  --out /workspace/public/soundnote.apk \
+  --ks "$KS" \
+  --ks-pass pass:soundnote \
+  --key-pass pass:soundnote \
+  --out "$ROOT/public/soundnote.apk" \
   "$OUT/aligned.apk"
 
-"$BT/apksigner" verify /workspace/public/soundnote.apk
-ls -l /workspace/public/soundnote.apk
+"$BT/apksigner" verify "$ROOT/public/soundnote.apk"
+ls -l "$ROOT/public/soundnote.apk"
