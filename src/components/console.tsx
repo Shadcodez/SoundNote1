@@ -297,9 +297,9 @@ export function Console() {
             <p className="text-sm font-semibold">AutoEq</p>
             <p className="truncate text-xs text-muted">{autoOn && autoName ? autoName : "Off"}</p>
           </button>
-          <button
-            type="button"
-            aria-pressed={autoOn}
+          <ThemeSwitch
+            on={autoOn}
+            label="AutoEq"
             onClick={() => {
               if (!autoOn && !autoName) {
                 setAutoOpen(true);
@@ -307,10 +307,7 @@ export function Console() {
               }
               setAuto(!autoOn, autoName);
             }}
-            className={`h-9 shrink-0 rounded-full px-4 text-xs font-medium ${autoOn ? "bg-accent text-bg" : "border border-border text-fg"}`}
-          >
-            {autoOn ? "On" : "Off"}
-          </button>
+          />
         </div>
         <div className="mt-3 flex flex-wrap items-center gap-2">
           <button
@@ -329,14 +326,10 @@ export function Console() {
           >
             {fine ? "Fine on" : "Fine"}
           </button>
-          <button
-            type="button"
-            aria-pressed={loudOn}
-            onClick={() => setLoud(!loudOn)}
-            className={`h-8 rounded-full px-3 text-xs ${loudOn ? "bg-accent text-bg" : "border border-border text-fg"}`}
-          >
-            {loudOn ? "Loudness on" : "Loudness"}
-          </button>
+          <span className="inline-flex items-center gap-2 text-xs text-fg">
+            Loudness
+            <ThemeSwitch on={loudOn} label="Loudness" onClick={() => setLoud(!loudOn)} />
+          </span>
         </div>
         <label className="mt-3 block text-xs text-muted">
           Flat at {loudRef}% volume
@@ -860,6 +853,32 @@ export function Console() {
       () => setTransport("file", file.name, `Playing ${file.name}.`),
     );
   }
+}
+
+function ThemeSwitch({ on, label, onClick }: { on: boolean; label: string; onClick: () => void }) {
+  return (
+    <button
+      type="button"
+      role="switch"
+      aria-checked={on}
+      aria-label={label}
+      onClick={onClick}
+      className="relative h-7 w-12 shrink-0 rounded-full"
+      style={{
+        background: on
+          ? "color-mix(in srgb, var(--color-accent) 45%, var(--color-bg))"
+          : "color-mix(in srgb, var(--color-muted) 40%, var(--color-bg))",
+      }}
+    >
+      <span
+        className="absolute top-0.5 size-6 rounded-full"
+        style={{
+          left: on ? "1.25rem" : "0.125rem",
+          background: on ? "var(--color-accent)" : "var(--color-muted)",
+        }}
+      />
+    </button>
+  );
 }
 
 function previewStatus(input: {

@@ -183,7 +183,7 @@ public final class MainActivity extends Activity implements EqEngine.Listener {
         autoText.addView(autoNameView);
         autoText.setOnClickListener(v -> openAutoSearch(false));
         autoRow.addView(autoText, weight());
-        autoSwitch = new Switch(this);
+        autoSwitch = toggle();
         autoSwitch.setOnCheckedChangeListener((CompoundButton button, boolean checked) -> onAutoToggled(checked));
         autoRow.addView(autoSwitch);
         autoCard.addView(autoRow);
@@ -211,7 +211,7 @@ public final class MainActivity extends Activity implements EqEngine.Listener {
         LinearLayout loudRow = row();
         loudRow.setGravity(Gravity.CENTER_VERTICAL);
         loudRow.addView(text("Loudness", 13, FG, true), weight());
-        loudSwitch = new Switch(this);
+        loudSwitch = toggle();
         loudSwitch.setOnCheckedChangeListener((button, checked) -> {
             if (painting) return;
             prefs = prefs.withTune(checked, prefs.loudRef, prefs.autoStack, prefs.fine);
@@ -274,7 +274,7 @@ public final class MainActivity extends Activity implements EqEngine.Listener {
         LinearLayout deviceRow = row();
         deviceRow.setGravity(Gravity.CENTER_VERTICAL);
         deviceRow.addView(text("Load each headset", 13, FG, true), weight());
-        deviceSwitch = new Switch(this);
+        deviceSwitch = toggle();
         deviceSwitch.setOnCheckedChangeListener((button, checked) -> {
             if (painting) return;
             prefs = prefs.withBt(checked);
@@ -407,6 +407,21 @@ public final class MainActivity extends Activity implements EqEngine.Listener {
         if (Build.VERSION.SDK_INT >= 26) startForegroundService(intent);
         else startService(intent);
         paint();
+    }
+
+    private Switch toggle() {
+        Switch view = new Switch(this);
+        view.setShowText(false);
+        view.setThumbTintList(switchColors(ACCENT, MUTED));
+        view.setTrackTintList(switchColors(Appearance.mix(ACCENT, BG, 0.5f), Appearance.mix(MUTED, BG, 0.55f)));
+        return view;
+    }
+
+    private static android.content.res.ColorStateList switchColors(int on, int off) {
+        return new android.content.res.ColorStateList(
+            new int[][] { new int[] { android.R.attr.state_checked }, new int[] {} },
+            new int[] { on, off }
+        );
     }
 
     private void push() {
