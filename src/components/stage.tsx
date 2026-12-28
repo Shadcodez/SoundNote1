@@ -23,12 +23,14 @@ export function Stage({
   centers,
   q,
   bass,
+  clarity,
   live,
 }: {
   bands: number[];
   centers: number[];
   q: number;
   bass: number;
+  clarity: number;
   live: boolean;
 }) {
   const svgRef = useRef<SVGSVGElement>(null);
@@ -38,11 +40,13 @@ export function Stage({
   const centersRef = useRef(centers);
   const qRef = useRef(q);
   const bassRef = useRef(bass);
+  const clarityRef = useRef(clarity);
   const liveRef = useRef(live);
   bandsRef.current = bands;
   centersRef.current = centers;
   qRef.current = q;
   bassRef.current = bass;
+  clarityRef.current = clarity;
   liveRef.current = live;
 
   useEffect(() => {
@@ -58,7 +62,7 @@ export function Stage({
         svg.setAttribute("viewBox", `0 0 ${width} ${height}`);
 
         const freqs = Array.from({ length: POINTS }, (_, i) => 24 * (20000 / 24) ** (i / (POINTS - 1)));
-        const curve = responseDb(freqs, bandsRef.current, centersRef.current, qRef.current, bassRef.current);
+        const curve = responseDb(freqs, bandsRef.current, centersRef.current, qRef.current, bassRef.current, clarityRef.current);
         path.setAttribute(
           "d",
           curve

@@ -40,8 +40,6 @@ final class EqEngine {
 
     private static final int SESSION = 0;
     private static final float[] PRE_HZ = {60, 120, 250, 500, 1000, 2000, 4000, 8000, 12000, 16000};
-    private static final float[] POST_HZ = {2500, 5000, 9000, 48000};
-    private static final float[] POST_GAIN = {0f, 1.5f, 3f, 2f};
     private static final float[] MBC_HZ = {150, 500, 1600, 5000, 12000};
     /** Downward expansion. Lows open up; highs stay at 1 so they are not gated. */
     private static final float[] MBC_EXPAND = {4.0f, 2.2f, 1.2f, 1f, 1f};
@@ -65,8 +63,8 @@ final class EqEngine {
     private Prefs current;
     private boolean open;
     private int boundCount = -1;
-    private float[] activeHz = Profiles.BANDS_10;
     private boolean mbcActive;
+    private int sliceCount;
     private float preampDb;
 
     private final AudioDeviceCallback devices = new AudioDeviceCallback() {
@@ -166,41 +164,19 @@ final class EqEngine {
     }
 
     private boolean writeDynamics(DynamicsProcessing effect, Prefs prefs) {
-        float[] gains = Profiles.resample(prefs.bands, Profiles.freqsFor(prefs.bandCount), activeHz);
-        return writeDynamics(effect, prefs, gains);
+        int slices = sliceCount > 0 ? sliceCount : 32;
+        return writeDynamics(effect, prefs, slices);
     }
 
-    private boolean writeDynamics(DynamicsProcessing effect, Prefs prefs, float[] gains) {
+    private boolean writeDynamics(DynamicsProcessing effect, Prefs prefs, int slices) {
         try {
-            float[] edges = Profiles.edges(activeHz);
-            float bassDb = prefs.bass * 0.1f;
-            float[] pre = new float[activeHz.length];
-            for (int i = 0; i < activeHz.length; i++) {
-                float gain = i < gains.length ? gains[i] : 0f;
-                gain += Profiles.lowshelfDb(activeHz[i], bassDb);
-                pre[i] = clamp(gain, -24f, 24f);
-            }
-            float clarity = prefs.clarity / 100f;
-            float[] post = new float[POST_HZ.length];
-            for (int i = 0; i < POST_HZ.length; i++) post[i] = clarity * POST_GAIN[i];
-            float peak = 0f;
-            for (int i = 0; i < pre.length; i++) {
-                float lo = i == 0 ? 0f : edges[i - 1];
-                float hi = edges[i];
-                for (int j = 0; j < POST_HZ.length; j++) {
-                    float plo = j == 0 ? 0f : POST_HZ[j - 1];
-                    float phi = POST_HZ[j];
-                    if (hi <= plo || lo >= phi) continue;
-                    peak = Math.max(peak, pre[i] + post[j]);
-                }
-            }
-            preampDb = Math.max(0f, peak);
+            float[] edges = Profiles.sliceEdges(slices);
+            float[] samples = Profiles.sliceCenters(edges);
+            float[] pre = curveAt(prefs, samples);
             for (int i = 0; i < edges.length; i++) {
-                effect.setPreEqBandAllChannelsTo(i, new DynamicsProcessing.EqBand(true, edges[i], pre[i]));
+                effect.setPreEqBandAllChannelsTo(i, new DynamicsProcessing.EqBand(true, edges[i], clamp(pre[i], -24f, 24f)));
             }
-            for (int i = 0; i < POST_HZ.length; i++) {
-                effect.setPostEqBandAllChannelsTo(i, new DynamicsProcessing.EqBand(true, POST_HZ[i], post[i]));
-            }
+            effect.setPostEqBandAllChannelsTo(0, new DynamicsProcessing.EqBand(true, 48000f, 0f));
             effect.setInputGainAllChannelsTo(-preampDb);
             float punch = prefs.punch / 100f;
             if (mbcActive) writeMbc(effect, punch);
@@ -212,6 +188,21 @@ final class EqEngine {
         } catch (RuntimeException ignored) {
             return false;
         }
+    }
+
+    private float[] curveAt(Prefs prefs, float[] at) {
+        float q = prefs.bandCount >= 31 ? 4.32f : 1.4f;
+        float bassDb = prefs.bass * 0.1f;
+        float clarityDb = prefs.clarity * Profiles.CLARITY_DB / 100f;
+        float[] userHz = Profiles.freqsFor(prefs.bandCount);
+        float[] out = new float[at.length];
+        float peak = 0f;
+        for (int i = 0; i < at.length; i++) {
+            out[i] = Profiles.targetDb(at[i], prefs.bands, userHz, q, bassDb, clarityDb);
+            if (out[i] > peak) peak = out[i];
+        }
+        preampDb = Math.max(0f, peak);
+        return out;
     }
 
     private void writeMbc(DynamicsProcessing effect, float punch) {
@@ -241,16 +232,7 @@ final class EqEngine {
             short[] range = eq.getBandLevelRange();
             float[] centers = new float[bands];
             for (short b = 0; b < bands; b++) centers[b] = eq.getCenterFreq(b) / 1000f;
-            float[] userHz = Profiles.freqsFor(prefs.bandCount);
-            float[] gains = Profiles.resample(prefs.bands, userHz, centers);
-            float bassDb = prefs.bass * 0.1f;
-            float peak = 0f;
-            for (short b = 0; b < bands; b++) {
-                gains[b] += Profiles.lowshelfDb(centers[b], bassDb);
-                gains[b] += clarityAt(centers[b], prefs.clarity);
-                peak = Math.max(peak, gains[b]);
-            }
-            preampDb = Math.max(0f, peak);
+            float[] gains = curveAt(prefs, centers);
             for (short b = 0; b < bands; b++) {
                 int mb = Math.round((gains[b] - preampDb) * 100f);
                 if (mb < range[0]) mb = range[0];
@@ -262,14 +244,6 @@ final class EqEngine {
             release(equalizer);
             equalizer = null;
         }
-    }
-
-    private static float clarityAt(float freq, int clarity) {
-        float amount = clarity / 100f;
-        if (freq < 2500f) return 0f;
-        if (freq < 5000f) return 1.5f * amount;
-        if (freq < 9000f) return 3f * amount;
-        return 2f * amount;
     }
 
     private void writeSupport(Prefs prefs) {
@@ -366,21 +340,19 @@ final class EqEngine {
     }
 
     private String mixerLabel(Prefs prefs) {
-        String label = activeHz.length + "-band mixer";
+        String label = prefs.bandCount + "-band mixer";
         if (mbcActive) label += " · expander";
         if (preampDb >= 0.25f) label += String.format(java.util.Locale.US, " · -%.1f dB", preampDb);
-        if (prefs.bandCount == 31 && activeHz.length < 31) label += " · phone limit";
+        if (sliceCount > 0 && sliceCount < 32) label += " · " + sliceCount + " slices";
         return label;
     }
 
     private boolean attachDynamics(Prefs prefs) {
         if (!effectPresent(AudioEffect.EFFECT_TYPE_DYNAMICS_PROCESSING)) return false;
-        int[] counts = prefs.bandCount >= 31 ? new int[] {31, 10} : new int[] {10};
-        for (int count : counts) {
-            float[] hz = Profiles.freqsFor(count);
-            float[] gains = Profiles.resample(prefs.bands, Profiles.freqsFor(prefs.bandCount), hz);
-            int[] channels = {1, 2};
-            boolean[] compress = {true, false};
+        int[] slices = {32, 24, 16, 8};
+        int[] channels = {2, 1};
+        boolean[] compress = {true, false};
+        for (int count : slices) {
             for (boolean useMbc : compress) {
                 int mbcCount = useMbc ? MBC_HZ.length : 0;
                 for (int channelCount : channels) {
@@ -389,22 +361,22 @@ final class EqEngine {
                             DynamicsProcessing.VARIANT_FAVOR_FREQUENCY_RESOLUTION,
                             channelCount,
                             true,
-                            hz.length,
+                            count,
                             useMbc,
                             mbcCount,
                             true,
-                            POST_HZ.length,
+                            1,
                             true
                         ).setPreferredFrameDuration(16f).build();
                         DynamicsProcessing effect = new DynamicsProcessing(0, SESSION, config);
-                        activeHz = hz;
                         mbcActive = useMbc;
-                        if (!writeDynamics(effect, prefs, gains)) {
+                        if (!writeDynamics(effect, prefs, count)) {
                             effect.release();
                             mbcActive = false;
                             continue;
                         }
                         dynamics = effect;
+                        sliceCount = count;
                         return true;
                     } catch (RuntimeException ignored) {
                         mbcActive = false;
@@ -426,15 +398,7 @@ final class EqEngine {
             short[] range = eq.getBandLevelRange();
             float[] centers = new float[bands];
             for (short b = 0; b < bands; b++) centers[b] = eq.getCenterFreq(b) / 1000f;
-            float[] gains = Profiles.resample(prefs.bands, Profiles.freqsFor(prefs.bandCount), centers);
-            float bassDb = prefs.bass * 0.1f;
-            float peak = 0f;
-            for (short b = 0; b < bands; b++) {
-                gains[b] += Profiles.lowshelfDb(centers[b], bassDb);
-                gains[b] += clarityAt(centers[b], prefs.clarity);
-                peak = Math.max(peak, gains[b]);
-            }
-            preampDb = Math.max(0f, peak);
+            float[] gains = curveAt(prefs, centers);
             for (short b = 0; b < bands; b++) {
                 int mb = Math.round((gains[b] - preampDb) * 100f);
                 if (mb < range[0]) mb = range[0];
@@ -443,6 +407,7 @@ final class EqEngine {
             }
             eq.setEnabled(true);
             equalizer = eq;
+            sliceCount = 0;
         } catch (RuntimeException ignored) {
             equalizer = null;
         }
@@ -538,6 +503,7 @@ final class EqEngine {
         loudness = null;
         reverb = null;
         mbcActive = false;
+        sliceCount = 0;
     }
 
     private static void release(AudioEffect effect) {

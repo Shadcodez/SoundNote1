@@ -31,6 +31,25 @@ function lowshelf(fs: number, f0: number, gainDb: number): Coeffs {
   return { b0: b0 / a0, b1: b1 / a0, b2: b2 / a0, a1: a1 / a0, a2: a2 / a0 };
 }
 
+function highshelf(fs: number, f0: number, gainDb: number): Coeffs {
+  const A = 10 ** (gainDb / 40);
+  const w0 = (2 * Math.PI * f0) / fs;
+  const cos = Math.cos(w0);
+  const sin = Math.sin(w0);
+  const alpha = sin / (2 * 0.707);
+  const two = 2 * Math.sqrt(A) * alpha;
+  const b0 = A * (A + 1 + (A - 1) * cos + two);
+  const b1 = -2 * A * (A - 1 + (A + 1) * cos);
+  const b2 = A * (A + 1 + (A - 1) * cos - two);
+  const a0 = A + 1 - (A - 1) * cos + two;
+  const a1 = 2 * (A - 1 - (A + 1) * cos);
+  const a2 = A + 1 - (A - 1) * cos - two;
+  return { b0: b0 / a0, b1: b1 / a0, b2: b2 / a0, a1: a1 / a0, a2: a2 / a0 };
+}
+
+export const CLARITY_HZ = 8000;
+export const CLARITY_DB = 4;
+
 function magnitude(c: Coeffs, freq: number, fs: number): number {
   const w = (2 * Math.PI * freq) / fs;
   const z1r = Math.cos(w);
@@ -51,28 +70,32 @@ export function preampDb(
   centers: number[],
   q: number,
   bass: number,
+  clarity = 0,
   fs = 48000,
 ): number {
   const n = 128;
   const freqs = Array.from({ length: n }, (_, i) => 20 * (20000 / 20) ** (i / (n - 1)));
   let peak = 0;
-  for (const db of responseDb(freqs, bands, centers, q, bass, fs)) {
+  for (const db of responseDb(freqs, bands, centers, q, bass, clarity, fs)) {
     if (db > peak) peak = db;
   }
   return peak;
 }
+
 export function responseDb(
   freqs: number[],
   bands: number[],
   centers: number[],
   q: number,
   bass: number,
+  clarity = 0,
   fs = 48000,
 ): number[] {
   const filters = centers.map((f0, i) => peaking(fs, f0, q, bands[i] ?? 0));
   const shelf = lowshelf(fs, 80, (bass / 100) * 10);
+  const air = highshelf(fs, CLARITY_HZ, (clarity / 100) * CLARITY_DB);
   return freqs.map((freq) => {
-    let mag = magnitude(shelf, freq, fs);
+    let mag = magnitude(shelf, freq, fs) * magnitude(air, freq, fs);
     for (const filter of filters) mag *= magnitude(filter, freq, fs);
     return 20 * Math.log10(Math.max(mag, 1e-6));
   });

@@ -10,13 +10,11 @@ This project is not affiliated with any other equalizer.
 
 ### Phone, preferred path
 
-SoundNote attaches an `AudioEffect` at priority 0 to audio session 0, the output mix. The effect is `DynamicsProcessing`, built with `VARIANT_FAVOR_FREQUENCY_RESOLUTION` and a preferred frame duration of 16 ms. Setup tries one channel, then two. It tries the expander on, then off. If 31 bands are selected and the phone refuses that count, it retries with 10.
+SoundNote attaches an `AudioEffect` at priority 0 to audio session 0, the output mix. The effect is `DynamicsProcessing`, built with `VARIANT_FAVOR_FREQUENCY_RESOLUTION` and a preferred frame duration of 16 ms. Setup tries two channels, then one. It tries the expander on, then off. It asks for 32 pre-EQ slices, then 24, 16, and 8.
 
-The pre-EQ has one slice per fader. The cutoff passed to `EqBand` is the top of that slice: the geometric mean of this center and the next. The last cutoff is 48 kHz. Gain inside a slice is flat. It is the fader value plus a low shelf, sampled at the band center. The shelf is an RBJ low shelf at 80 Hz, Q 0.707, with the sample rate assumed to be 48 kHz. The Bass control maps 0–100 to a shelf of 0–10 dB. `BassBoost` is turned off on this path so the low end is not applied twice.
+The faders are peaking filters: Q 1.4 on 10 bands, Q 4.32 on 31. Bass is an RBJ low shelf at 80 Hz, Q 0.707, from 0 to 10 dB. Clarity is an RBJ high shelf at 8 kHz, Q 0.707, from 0 to 4 dB. The phone samples that curve at 48 kHz and sets each slice to the level at the slice center. Slice edges are spaced evenly in log frequency from 20 Hz to 20 kHz, and the last edge is 48 kHz. Inside a slice the gain is flat. `BassBoost` stays off, so the shelf is the only low-end boost.
 
-Clarity is a post-EQ of four slices. At 100 the gains are 0 dB up to 2.5 kHz, +1.5 dB to 5 kHz, +3 dB to 9 kHz, and +2 dB to 48 kHz. Lower settings scale those gains.
-
-Headroom is the largest sum of an overlapping pre-EQ slice and post-EQ slice, and only if that sum is above 0 dB. It is applied with `setInputGainAllChannelsTo`. The faders are not reduced to make room.
+Headroom is the highest slice, when that slice is above 0 dB. It is applied with `setInputGainAllChannelsTo`. The faders stay where they were set. One post-EQ band, cutoff 48 kHz, stays at 0 dB.
 
 Punch is a five-band downward expander. Cutoffs are 150 Hz, 500 Hz, 1.6 kHz, 5 kHz, and 48 kHz. At full setting the expansion ratios are 4.0, 2.2, 1.2, 1, and 1, with gates at −18, −24, −36, −90, and −90 dB. Attack is 3, 4, 8, 10, and 10 ms. Release is 55, 70, 90, 100, and 100 ms. The first two bands also get +1 dB and +0.35 dB after expansion. Lower settings scale the ratios, gates, and post-gain toward unity.
 
@@ -26,11 +24,11 @@ Width is `Virtualizer`, strength `width × 10` on a scale of 0–1000, if the de
 
 ### Phone, fallback
 
-If `DynamicsProcessing` is missing or refused, SoundNote uses `Equalizer` on session 0. The curve is resampled in log frequency onto whatever centers that effect exposes, then the shelf and the clarity steps are added at those centers. Headroom is subtracted from every band, and the result is clamped to the device's millibel range. There is no multiband expander on this path. Punch becomes `LoudnessEnhancer` instead, `punch × 8` mB, capped at 800 mB. The status line says the phone is on its built-in bands.
+If `DynamicsProcessing` is missing or refused, SoundNote uses `Equalizer` on session 0. Each of that effect's bands is set to the same filter curve, read at the band's own center. Headroom is subtracted from every band, then the result is clamped to the device's millibel range. Punch on this path is `LoudnessEnhancer`, `punch × 8` mB, capped at 800 mB. The status line says the phone is on its built-in bands.
 
 ### Browser preview
 
-The page is not the same processor. It is a Web Audio chain: a trim gain, then peaking biquads (Q 1.4 for 10 bands, Q 4.32 for 31), then the same 80 Hz low shelf. Headroom there is the peak of that curve on 128 log-spaced points from 20 Hz to 20 kHz. Clarity is not part of that peak. Clarity is a separate path: a 3.2 kHz high-pass into a tanh waveshaper (`k = 8`, 2× oversample), mixed back at up to 0.42.
+The page runs the same peaking filters and the same two shelves as biquads. The curve on screen is the curve the phone samples, before the slices flatten it. Headroom is the peak of that curve on 128 log-spaced points from 20 Hz to 20 kHz, including Clarity. The Web Audio shelf control is left at Q 1, which matches the RBJ shelf at Q 0.707.
 
 Punch in the browser is a waveshaper that expands levels below 0.32 full scale, ratio 1 to 3.4, then a compressor at −1 dB, ratio 12, attack 1 ms, release 50 ms. Width is a mid/side gain, side multiplied by up to 2.35. Ambience is two delays, 29 ms and 43 ms, cross-fed through a 4.2 kHz low-pass, feedback up to 0.38 and send up to 0.42. A compressor after that sits at −1.8 dB, knee 1 dB, ratio 18, attack 2 ms, release 80 ms. This page only processes its own audio context.
 

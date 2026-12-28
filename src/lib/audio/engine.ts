@@ -1,6 +1,6 @@
 import { renderDemoLoop } from "@/lib/audio/demo";
 import { BANDS, type Effects } from "@/lib/audio/profiles";
-import { preampDb } from "@/lib/audio/response";
+import { CLARITY_DB, CLARITY_HZ, preampDb } from "@/lib/audio/response";
 
 export type EngineSnapshot = {
   bands: number[];
@@ -27,18 +27,6 @@ function expandCurve(amount: number): Float32Array<ArrayBuffer> {
   return curve;
 }
 
-function exciterCurve(): Float32Array<ArrayBuffer> {
-  const n = 1024;
-  const curve = new Float32Array(new ArrayBuffer(n * 4));
-  const k = 8;
-  const norm = Math.tanh(k);
-  for (let i = 0; i < n; i++) {
-    const x = (i / (n - 1)) * 2 - 1;
-    curve[i] = Math.tanh(k * x) / norm;
-  }
-  return curve;
-}
-
 export class SonaraEngine {
   private ctx: AudioContext | null = null;
   private input: GainNode | null = null;
@@ -51,7 +39,7 @@ export class SonaraEngine {
   private chainFreqs: number[] = [];
   private chainQ = 0;
   private bass: BiquadFilterNode | null = null;
-  private exciter: GainNode | null = null;
+  private clarity: BiquadFilterNode | null = null;
   private punch: DynamicsCompressorNode | null = null;
   private expander: WaveShaperNode | null = null;
   private makeup: GainNode | null = null;
@@ -279,21 +267,12 @@ export class SonaraEngine {
     bass.gain.value = 0;
     filters[filters.length - 1]!.connect(bass);
 
-    const high = ctx.createBiquadFilter();
-    high.type = "highpass";
-    high.frequency.value = 3200;
-    high.Q.value = 0.7;
-    const shaper = ctx.createWaveShaper();
-    shaper.curve = exciterCurve();
-    shaper.oversample = "2x";
-    const exciter = ctx.createGain();
-    exciter.gain.value = 0;
-    bass.connect(high);
-    high.connect(shaper);
-    shaper.connect(exciter);
-
-    const body = ctx.createGain();
-    bass.connect(body);
+    const clarity = ctx.createBiquadFilter();
+    clarity.type = "highshelf";
+    clarity.frequency.value = CLARITY_HZ;
+    clarity.Q.value = 1;
+    clarity.gain.value = 0;
+    bass.connect(clarity);
 
     const expander = ctx.createWaveShaper();
     expander.curve = expandCurve(0);
@@ -304,8 +283,7 @@ export class SonaraEngine {
     punch.attack.value = 0.001;
     punch.release.value = 0.05;
     const makeup = ctx.createGain();
-    body.connect(expander);
-    exciter.connect(expander);
+    clarity.connect(expander);
     expander.connect(punch);
     punch.connect(makeup);
 
@@ -398,7 +376,7 @@ export class SonaraEngine {
     this.analyser = analyser;
     this.bands = filters;
     this.bass = bass;
-    this.exciter = exciter;
+    this.clarity = clarity;
     this.punch = punch;
     this.expander = expander;
     this.makeup = makeup;
@@ -410,7 +388,7 @@ export class SonaraEngine {
 
   private push(snapshot: EngineSnapshot) {
     const ctx = this.ctx;
-    if (!ctx || !this.master || !this.dry || !this.wet || !this.trim || !this.bass || !this.exciter || !this.punch || !this.expander || !this.makeup || !this.side || !this.send || !this.feedbackL || !this.feedbackR) {
+    if (!ctx || !this.master || !this.dry || !this.wet || !this.trim || !this.bass || !this.clarity || !this.punch || !this.expander || !this.makeup || !this.side || !this.send || !this.feedbackL || !this.feedbackR) {
       return;
     }
     const now = ctx.currentTime;
@@ -424,9 +402,16 @@ export class SonaraEngine {
     }
     const bassDb = (snapshot.effects.bass / 100) * 10;
     this.bass.gain.setTargetAtTime(bassDb, now, tau);
-    const cut = preampDb(snapshot.bands, snapshot.freqs, snapshot.q, snapshot.effects.bass, ctx.sampleRate);
+    this.clarity.gain.setTargetAtTime((snapshot.effects.clarity / 100) * CLARITY_DB, now, tau);
+    const cut = preampDb(
+      snapshot.bands,
+      snapshot.freqs,
+      snapshot.q,
+      snapshot.effects.bass,
+      snapshot.effects.clarity,
+      ctx.sampleRate,
+    );
     this.trim.gain.setTargetAtTime(10 ** (-cut / 20), now, tau);
-    this.exciter.gain.setTargetAtTime((snapshot.effects.clarity / 100) * 0.42, now, tau);
 
     const punch = snapshot.effects.punch / 100;
     this.expander.curve = expandCurve(punch);

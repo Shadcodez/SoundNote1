@@ -98,49 +98,111 @@ final class Profiles {
         return src[i - 1] * (1f - t) + src[i] * t;
     }
 
-    /** Upper edge of each band. The effect applies a flat gain from the previous edge up to this one. */
-    static float[] edges(float[] centers) {
-        float[] out = new float[centers.length];
-        for (int i = 0; i < centers.length - 1; i++) {
-            out[i] = (float) Math.sqrt(centers[i] * centers[i + 1]);
+    static final float CLARITY_HZ = 8000f;
+    /** High shelf at full Clarity, in dB. */
+    static final float CLARITY_DB = 4f;
+
+    /** Top edge of each engine slice. The last slice runs to 48 kHz. */
+    static float[] sliceEdges(int count) {
+        float[] edges = new float[count];
+        double lo = 20.0;
+        double hi = 20000.0;
+        int last = count - 1;
+        for (int i = 0; i < last; i++) {
+            edges[i] = (float) (lo * Math.pow(hi / lo, (i + 1) / (double) count));
         }
-        if (centers.length > 0) out[centers.length - 1] = 48000f;
-        return out;
+        if (count > 0) edges[last] = 48000f;
+        return edges;
     }
 
-    /** Lowshelf at 80 Hz, matching the browser preview. gainDb is the shelf amount. */
-    static float lowshelfDb(float freq, float gainDb) {
-        if (Math.abs(gainDb) < 0.05f || freq <= 0f) return 0f;
-        double fs = 48000.0;
-        double a = Math.pow(10.0, gainDb / 40.0);
-        double w0 = 2.0 * Math.PI * 80.0 / fs;
+    /** One sample point inside each slice. */
+    static float[] sliceCenters(float[] edges) {
+        float[] centers = new float[edges.length];
+        float prev = 20f;
+        for (int i = 0; i < edges.length; i++) {
+            float top = Math.min(edges[i], 20000f);
+            if (top < prev) top = prev;
+            centers[i] = (float) Math.sqrt(prev * top);
+            prev = Math.max(edges[i], prev);
+        }
+        return centers;
+    }
+
+    /** Peaking bands plus the bass shelf and the clarity shelf, in dB at 48 kHz. */
+    static float targetDb(float freq, float[] gains, float[] centers, float q, float bassDb, float clarityDb) {
+        if (freq <= 0f) return 0f;
+        double mag = shelfMag(freq, 80.0, bassDb, false) * shelfMag(freq, CLARITY_HZ, clarityDb, true);
+        int n = Math.min(gains.length, centers.length);
+        for (int i = 0; i < n; i++) {
+            if (Math.abs(gains[i]) < 0.02f) continue;
+            mag *= peakMag(freq, centers[i], q, gains[i]);
+        }
+        return (float) (20.0 * Math.log10(Math.max(mag, 1e-6)));
+    }
+
+    private static double peakMag(double freq, double f0, double q, double gainDb) {
+        if (f0 <= 0 || q <= 0) return 1;
+        double amp = Math.pow(10.0, gainDb / 40.0);
+        double w0 = 2.0 * Math.PI * f0 / 48000.0;
         double cos = Math.cos(w0);
-        double sin = Math.sin(w0);
-        double alpha = sin / (2.0 * 0.707);
-        double two = 2.0 * Math.sqrt(a) * alpha;
-        double b0 = a * (a + 1 - (a - 1) * cos + two);
-        double b1 = 2 * a * (a - 1 - (a + 1) * cos);
-        double b2 = a * (a + 1 - (a - 1) * cos - two);
-        double a0 = a + 1 + (a - 1) * cos + two;
-        double a1 = -2 * (a - 1 + (a + 1) * cos);
-        double a2 = a + 1 + (a - 1) * cos - two;
-        double w = 2.0 * Math.PI * freq / fs;
-        double z1r = Math.cos(w);
-        double z1i = -Math.sin(w);
-        double z2r = Math.cos(2 * w);
-        double z2i = -Math.sin(2 * w);
+        double alpha = Math.sin(w0) / (2.0 * q);
+        double b0 = 1 + alpha * amp;
+        double b1 = -2 * cos;
+        double b2 = 1 - alpha * amp;
+        double a0 = 1 + alpha / amp;
+        double a2 = 1 - alpha / amp;
+        return mag(b0, b1, b2, a0, b1, a2, freq);
+    }
+
+    private static double shelfMag(double freq, double f0, double gainDb, boolean high) {
+        if (Math.abs(gainDb) < 0.02) return 1;
+        double amp = Math.pow(10.0, gainDb / 40.0);
+        double w0 = 2.0 * Math.PI * f0 / 48000.0;
+        double cos = Math.cos(w0);
+        double alpha = Math.sin(w0) / (2.0 * 0.707);
+        double two = 2.0 * Math.sqrt(amp) * alpha;
+        double b0;
+        double b1;
+        double b2;
+        double a0;
+        double a1;
+        double a2;
+        if (high) {
+            b0 = amp * (amp + 1 + (amp - 1) * cos + two);
+            b1 = -2 * amp * (amp - 1 + (amp + 1) * cos);
+            b2 = amp * (amp + 1 + (amp - 1) * cos - two);
+            a0 = amp + 1 - (amp - 1) * cos + two;
+            a1 = 2 * (amp - 1 - (amp + 1) * cos);
+            a2 = amp + 1 - (amp - 1) * cos - two;
+        } else {
+            b0 = amp * (amp + 1 - (amp - 1) * cos + two);
+            b1 = 2 * amp * (amp - 1 - (amp + 1) * cos);
+            b2 = amp * (amp + 1 - (amp - 1) * cos - two);
+            a0 = amp + 1 + (amp - 1) * cos + two;
+            a1 = -2 * (amp - 1 + (amp + 1) * cos);
+            a2 = amp + 1 + (amp - 1) * cos - two;
+        }
+        return mag(b0, b1, b2, a0, a1, a2, freq);
+    }
+
+    private static double mag(double b0, double b1, double b2, double a0, double a1, double a2, double freq) {
         double nb0 = b0 / a0;
         double nb1 = b1 / a0;
         double nb2 = b2 / a0;
         double na1 = a1 / a0;
         double na2 = a2 / a0;
+        double w = 2.0 * Math.PI * freq / 48000.0;
+        double z1r = Math.cos(w);
+        double z1i = -Math.sin(w);
+        double z2r = Math.cos(2 * w);
+        double z2i = -Math.sin(2 * w);
         double numR = nb0 + nb1 * z1r + nb2 * z2r;
         double numI = nb1 * z1i + nb2 * z2i;
         double denR = 1 + na1 * z1r + na2 * z2r;
         double denI = na1 * z1i + na2 * z2i;
         double den = Math.sqrt(denR * denR + denI * denI);
-        double mag = Math.sqrt(numR * numR + numI * numI) / (den == 0 ? 1 : den);
-        return (float) (20.0 * Math.log10(Math.max(mag, 1e-6)));
+        if (den == 0) den = 1;
+        return Math.sqrt(numR * numR + numI * numI) / den;
     }
 
     private static float snap(float value) {

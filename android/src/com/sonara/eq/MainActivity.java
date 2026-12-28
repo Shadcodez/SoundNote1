@@ -262,7 +262,7 @@ public final class MainActivity extends Activity implements EqEngine.Listener {
         }
         painting = false;
         if (responseView != null) {
-            responseView.setCurve(prefs.bands, Profiles.freqsFor(prefs.bandCount), prefs.bandCount >= 31 ? 4.32f : 1.4f, prefs.bass);
+            responseView.setCurve(prefs.bands, Profiles.freqsFor(prefs.bandCount), prefs.bandCount >= 31 ? 4.32f : 1.4f, prefs.bass, prefs.clarity);
         }
         paintStatus();
         paintActions();

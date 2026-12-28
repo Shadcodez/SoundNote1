@@ -180,16 +180,16 @@ export function Console() {
         <div className="flex items-center justify-between gap-3 px-4 pt-3">
           <div>
             <p className="text-xs tracking-wide text-muted uppercase">Response</p>
-            {!bypass && power && preampDb(bands, freqsFor(bandCount), qFor(bandCount), effects.bass) >= 0.25 ? (
+            {!bypass && power && preampDb(bands, freqsFor(bandCount), qFor(bandCount), effects.bass, effects.clarity) >= 0.25 ? (
               <p className="text-[11px] text-muted">
-                Headroom {formatDb(-preampDb(bands, freqsFor(bandCount), qFor(bandCount), effects.bass))} dB
+                Headroom {formatDb(-preampDb(bands, freqsFor(bandCount), qFor(bandCount), effects.bass, effects.clarity))} dB
               </p>
             ) : null}
           </div>
           <p className="truncate text-sm text-fg">{bypass || !power ? "Bypassed" : message}</p>
         </div>
         <div className="h-44 sm:h-56">
-          <Stage bands={bands} centers={freqsFor(bandCount)} q={qFor(bandCount)} bass={effects.bass} live={playing && power && !bypass} />
+          <Stage bands={bands} centers={freqsFor(bandCount)} q={qFor(bandCount)} bass={effects.bass} clarity={effects.clarity} live={playing && power && !bypass} />
         </div>
       </section>
 
