@@ -50,4 +50,4 @@ Package name: `com.sonara.eq`. The name on screen is SoundNote.
 - `src/` is the browser console.
 - Other files are the web app shell used to run that console.
 
-Third-party pieces stay under their own licenses. Outfit and IBM Plex Mono are used from Google Fonts in the browser and are not part of this MIT grant. npm packages keep the licenses they shipped with.
+Third-party materials are not covered by this license. The Outfit and IBM Plex Mono typefaces are loaded from Google Fonts for the browser interface and remain under their own terms. npm dependencies remain subject to the license distributed with each package.
