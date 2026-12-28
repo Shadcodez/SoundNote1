@@ -18,7 +18,7 @@ Clarity is a post-EQ of four slices. At 100 the gains are 0 dB up to 2.5 kHz, +1
 
 Headroom is the largest sum of an overlapping pre-EQ slice and post-EQ slice, and only if that sum is above 0 dB. It is applied with `setInputGainAllChannelsTo`. The faders are not reduced to make room.
 
-Punch is the multiband stage, five bands, cutoffs 150 Hz, 500 Hz, 1.6 kHz, 5 kHz, and 48 kHz. The compressor ratio is 1, so that stage does not compress. Expansion is the downward expander below the gate. At Punch 100 the ratios are 4.0, 2.2, 1.2, 1, and 1, and the gates are −18, −24, −36, −90, and −90 dB. Attack is 3, 4, 8, 10, and 10 ms. Release is 55, 70, 90, 100, and 100 ms. Post-gain is +1 dB and +0.35 dB on the first two bands only. At Punch 0 every ratio is 1 and every gate is −90 dB.
+Punch is a five-band downward expander. Cutoffs are 150 Hz, 500 Hz, 1.6 kHz, 5 kHz, and 48 kHz. At full setting the expansion ratios are 4.0, 2.2, 1.2, 1, and 1, with gates at −18, −24, −36, −90, and −90 dB. Attack is 3, 4, 8, 10, and 10 ms. Release is 55, 70, 90, 100, and 100 ms. The first two bands also get +1 dB and +0.35 dB after expansion. Lower settings scale the ratios, gates, and post-gain toward unity.
 
 The limiter is on, link group 0, attack 1 ms, release 50 ms, ratio 20, threshold −0.8 dB, post-gain 0 dB.
 
