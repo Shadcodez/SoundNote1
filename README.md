@@ -8,7 +8,7 @@ This project is not affiliated with any other equalizer.
 
 ## Offered as is
 
-This code is offered as is. There is no warranty. The MIT License in [LICENSE](LICENSE) is the full permission and the full limit of liability. 
+This code is offered as is. There is no warranty. The MIT License in [LICENSE](https://github.com/Shadcodez/SoundNote1/blob/main/LICENSE) is the full permission and the full limit of liability. 
 
 ## Use the Android app
 
