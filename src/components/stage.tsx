@@ -27,6 +27,8 @@ export function Stage({
   clarity,
   live,
   auto = null,
+  loudPhon = null,
+  faders = true,
 }: {
   bands: number[];
   centers: number[];
@@ -35,6 +37,8 @@ export function Stage({
   clarity: number;
   live: boolean;
   auto?: AutoProfile | null;
+  loudPhon?: number | null;
+  faders?: boolean;
 }) {
   const svgRef = useRef<SVGSVGElement>(null);
   const pathRef = useRef<SVGPathElement>(null);
@@ -45,6 +49,8 @@ export function Stage({
   const bassRef = useRef(bass);
   const clarityRef = useRef(clarity);
   const autoRef = useRef(auto);
+  const loudRef = useRef(loudPhon);
+  const fadersRef = useRef(faders);
   const liveRef = useRef(live);
   bandsRef.current = bands;
   centersRef.current = centers;
@@ -52,6 +58,8 @@ export function Stage({
   bassRef.current = bass;
   clarityRef.current = clarity;
   autoRef.current = auto;
+  loudRef.current = loudPhon;
+  fadersRef.current = faders;
   liveRef.current = live;
 
   useEffect(() => {
@@ -76,6 +84,8 @@ export function Stage({
           clarityRef.current,
           48000,
           autoRef.current,
+          loudRef.current,
+          fadersRef.current,
         );
         path.setAttribute(
           "d",

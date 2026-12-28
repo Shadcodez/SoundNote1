@@ -73,6 +73,10 @@ type EqState = {
   outputs: Record<OutputId, Curve>;
   autoOn: boolean;
   autoName: string;
+  loudOn: boolean;
+  loudRef: number;
+  autoStack: boolean;
+  fine: boolean;
   source: SourceKind;
   fileName: string;
   message: string;
@@ -83,6 +87,9 @@ type EqState = {
   setBandCount: (count: BandCount) => void;
   setOutput: (output: OutputId) => void;
   setAuto: (autoOn: boolean, autoName?: string) => void;
+  setLoud: (loudOn: boolean, loudRef?: number) => void;
+  setAutoStack: (autoStack: boolean) => void;
+  setFine: (fine: boolean) => void;
   applyPreset: (id: string) => void;
   saveCustom: (name: string) => void;
   deleteCustom: (id: string) => void;
@@ -123,6 +130,10 @@ export const useEqStore = create<EqState>()(
       output: "speaker",
       autoOn: false,
       autoName: "",
+      loudOn: false,
+      loudRef: 100,
+      autoStack: true,
+      fine: false,
       outputs: {
         speaker: curveFrom(initialBands, 10, initialEffects, "music"),
         wired: curveFrom(initialBands, 10, initialEffects, "music"),
@@ -177,6 +188,9 @@ export const useEqStore = create<EqState>()(
       setAuto: (autoOn, autoName) => {
         set(remember(get(), { autoOn, autoName: autoName ?? get().autoName }));
       },
+      setLoud: (loudOn, loudRef) => set({ loudOn, loudRef: Math.min(100, Math.max(40, Math.round(loudRef ?? get().loudRef))) }),
+      setAutoStack: (autoStack) => set({ autoStack }),
+      setFine: (fine) => set({ fine }),
       applyPreset: (id) => {
         const preset =
           BUILTIN_PRESETS.find((item) => item.id === id) ?? get().custom.find((item) => item.id === id);
@@ -245,6 +259,10 @@ export const useEqStore = create<EqState>()(
         outputs: state.outputs,
         autoOn: state.autoOn,
         autoName: state.autoName,
+        loudOn: state.loudOn,
+        loudRef: state.loudRef,
+        autoStack: state.autoStack,
+        fine: state.fine,
       }),
     },
   ),

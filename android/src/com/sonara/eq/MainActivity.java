@@ -3,6 +3,7 @@ package com.sonara.eq;
 import android.Manifest;
 import android.app.Activity;
 import android.app.AlertDialog;
+import android.content.ClipboardManager;
 import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.graphics.Bitmap;
@@ -24,6 +25,7 @@ import android.widget.ArrayAdapter;
 import android.widget.Button;
 import android.widget.CompoundButton;
 import android.widget.EditText;
+import android.widget.HorizontalScrollView;
 import android.widget.LinearLayout;
 import android.widget.ListView;
 import android.widget.ScrollView;
@@ -65,6 +67,12 @@ public final class MainActivity extends Activity implements EqEngine.Listener {
     private Button wideButton;
     private Switch autoSwitch;
     private TextView autoNameView;
+    private Switch loudSwitch;
+    private SeekBar loudBar;
+    private TextView loudLabel;
+    private Button stackButton;
+    private Button fineButton;
+    private String autoFilter = "All";
     private final SeekBar[] effectBars = new SeekBar[5];
     private final java.util.ArrayList<Button> presetButtons = new java.util.ArrayList<>();
     private boolean painting;
@@ -157,14 +165,15 @@ public final class MainActivity extends Activity implements EqEngine.Listener {
         root.addView(responseCard);
 
         AutoEq.load(this);
-        LinearLayout autoRow = row();
-        autoRow.setGravity(Gravity.CENTER_VERTICAL);
-        autoRow.setPadding(dp(12), dp(8), dp(12), dp(8));
+        LinearLayout autoCard = column(6);
+        autoCard.setPadding(dp(12), dp(8), dp(12), dp(8));
         GradientDrawable autoBg = new GradientDrawable();
         autoBg.setColor(SURFACE);
         autoBg.setCornerRadius(dp(16));
         stroke(autoBg);
-        autoRow.setBackground(autoBg);
+        autoCard.setBackground(autoBg);
+        LinearLayout autoRow = row();
+        autoRow.setGravity(Gravity.CENTER_VERTICAL);
         LinearLayout autoText = column(0);
         autoText.addView(text("AutoEq", 15, FG, true));
         autoNameView = text("Off", 12, MUTED, false);
@@ -175,11 +184,68 @@ public final class MainActivity extends Activity implements EqEngine.Listener {
         autoSwitch = new Switch(this);
         autoSwitch.setOnCheckedChangeListener((CompoundButton button, boolean checked) -> onAutoToggled(checked));
         autoRow.addView(autoSwitch);
+        autoCard.addView(autoRow);
+        LinearLayout tune = row();
+        stackButton = button("Stack");
+        fineButton = button("Fine");
+        stackButton.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
+        fineButton.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
+        stackButton.setOnClickListener(v -> {
+            if (painting) return;
+            prefs = prefs.withTune(prefs.loudOn, prefs.loudRef, !prefs.autoStack, prefs.fine);
+            prefs.save(this);
+            push();
+            paint();
+        });
+        fineButton.setOnClickListener(v -> {
+            if (painting) return;
+            prefs = prefs.withTune(prefs.loudOn, prefs.loudRef, prefs.autoStack, !prefs.fine);
+            prefs.save(this);
+            push();
+            paint();
+        });
+        tune.addView(stackButton, weight());
+        tune.addView(spacer(8));
+        tune.addView(fineButton, weight());
+        autoCard.addView(tune);
+        LinearLayout loudRow = row();
+        loudRow.setGravity(Gravity.CENTER_VERTICAL);
+        loudRow.addView(text("Loudness", 13, FG, true), weight());
+        loudSwitch = new Switch(this);
+        loudSwitch.setOnCheckedChangeListener((button, checked) -> {
+            if (painting) return;
+            prefs = prefs.withTune(checked, prefs.loudRef, prefs.autoStack, prefs.fine);
+            prefs.save(this);
+            push();
+            paint();
+        });
+        loudRow.addView(loudSwitch);
+        autoCard.addView(loudRow);
+        loudLabel = text("Flat at 100% volume", 12, MUTED, false);
+        autoCard.addView(loudLabel);
+        loudBar = new SeekBar(this);
+        loudBar.setMax(60);
+        loudBar.setProgressTintList(android.content.res.ColorStateList.valueOf(ACCENT));
+        loudBar.setThumbTintList(android.content.res.ColorStateList.valueOf(ACCENT));
+        loudBar.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
+            @Override public void onProgressChanged(SeekBar seekBar, int progress, boolean fromUser) {
+                int ref = 40 + progress;
+                loudLabel.setText("Flat at " + ref + "% volume");
+                if (!fromUser || painting) return;
+                prefs = prefs.withTune(prefs.loudOn, ref, prefs.autoStack, prefs.fine);
+                prefs.save(MainActivity.this);
+                push();
+            }
+            @Override public void onStartTrackingTouch(SeekBar seekBar) {}
+            @Override public void onStopTrackingTouch(SeekBar seekBar) { paint(); }
+        });
+        autoCard.addView(loudBar);
+        autoCard.addView(text("Quieter than that adds bass and treble. 100 leaves full volume flat.", 11, MUTED, false));
         LinearLayout.LayoutParams autoLp = new LinearLayout.LayoutParams(
             LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
         autoLp.topMargin = dp(8);
-        autoRow.setLayoutParams(autoLp);
-        root.addView(autoRow);
+        autoCard.setLayoutParams(autoLp);
+        root.addView(autoCard);
 
         root.addView(fold("presets", "Presets", presetSummary(), true, presetRow()));
 
@@ -351,13 +417,24 @@ public final class MainActivity extends Activity implements EqEngine.Listener {
             if (effectBars[i] != null) effectBars[i].setProgress(fx[i]);
         }
         if (responseView != null) {
-            responseView.setCurve(prefs.bands, Profiles.freqsFor(prefs.bandCount), prefs.bandCount >= 31 ? 4.32f : 1.4f, prefs.bass, prefs.clarity);
+            responseView.setCurve(prefs.bands, Profiles.freqsFor(prefs.bandCount), prefs.bandCount >= 31 ? 4.32f : 1.4f, prefs.bass, prefs.clarity, !(prefs.autoOn && !prefs.autoStack));
             AutoEq.Entry correction = prefs.autoOn ? AutoEq.find(prefs.autoName) : null;
-            responseView.setAuto(correction != null, correction == null ? 0f : correction.preamp, correction == null ? null : correction.gains);
+            responseView.setAuto(correction != null, correction, prefs.loudOn ? listeningPhon() : -1f);
         }
         if (autoSwitch != null) autoSwitch.setChecked(prefs.autoOn);
         if (autoNameView != null) {
             autoNameView.setText(!prefs.autoOn || prefs.autoName == null || prefs.autoName.isEmpty() ? "Off" : prefs.autoName);
+        }
+        if (loudSwitch != null) loudSwitch.setChecked(prefs.loudOn);
+        if (loudBar != null) loudBar.setProgress(Math.max(0, Math.min(60, prefs.loudRef - 40)));
+        if (loudLabel != null) loudLabel.setText("Flat at " + prefs.loudRef + "% volume");
+        if (stackButton != null) {
+            stackButton.setText(prefs.autoStack ? "Stack" : "Replace");
+            stylePrimary(stackButton, !prefs.autoStack);
+        }
+        if (fineButton != null) {
+            fineButton.setText(prefs.fine ? "Fine on" : "Fine");
+            stylePrimary(fineButton, prefs.fine);
         }
         painting = false;
         paintStatus();
@@ -370,7 +447,7 @@ public final class MainActivity extends Activity implements EqEngine.Listener {
             openAutoSearch(true);
             return;
         }
-        prefs = new Prefs(prefs.power, prefs.bypass, prefs.preset, prefs.bandCount, prefs.bands, prefs.clarity, prefs.ambience, prefs.punch, prefs.width, prefs.bass, checked, prefs.autoName == null ? "" : prefs.autoName);
+        prefs = prefs.withAuto(checked, prefs.autoName);
         rememberAuto();
         prefs.save(this);
         push();
@@ -394,19 +471,46 @@ public final class MainActivity extends Activity implements EqEngine.Listener {
         ListView list = new ListView(this);
         ArrayAdapter<String> adapter = new ArrayAdapter<>(this, android.R.layout.simple_list_item_1, new java.util.ArrayList<>());
         list.setAdapter(adapter);
+        Runnable refill = () -> {
+            adapter.clear();
+            adapter.addAll(AutoEq.search(input.getText().toString(), autoFilter, 60));
+        };
         input.addTextChangedListener(new TextWatcher() {
             @Override public void beforeTextChanged(CharSequence s, int start, int count, int after) {}
             @Override public void onTextChanged(CharSequence s, int start, int before, int count) {}
-            @Override public void afterTextChanged(Editable s) {
-                adapter.clear();
-                adapter.addAll(AutoEq.search(s.toString(), 40));
-            }
+            @Override public void afterTextChanged(Editable s) { refill.run(); }
         });
+        HorizontalScrollView scroller = new HorizontalScrollView(this);
+        scroller.setHorizontalScrollBarEnabled(false);
+        LinearLayout chips = row();
+        for (String name : AutoEq.filters()) {
+            Button chip = button(shortFilter(name));
+            chip.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11);
+            chip.setPadding(dp(8), 0, dp(8), 0);
+            chip.setMinHeight(dp(36));
+            stylePrimary(chip, name.equals(autoFilter));
+            LinearLayout.LayoutParams chipLp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT, dp(36));
+            chipLp.rightMargin = dp(6);
+            chip.setOnClickListener(v -> {
+                autoFilter = name;
+                for (int i = 0; i < chips.getChildCount(); i++) {
+                    View child = chips.getChildAt(i);
+                    if (child instanceof Button) stylePrimary((Button) child, child == v);
+                }
+                refill.run();
+            });
+            chips.addView(chip, chipLp);
+        }
+        scroller.addView(chips);
         LinearLayout box = column(8);
         box.setPadding(dp(16), dp(8), dp(16), 0);
         box.addView(input);
+        box.addView(scroller);
         box.addView(list, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(280)));
+        LinearLayout actions = row();
         Button importButton = button("Import");
+        Button pasteButton = button("Paste");
         final AlertDialog[] open = new AlertDialog[1];
         importButton.setOnClickListener(v -> {
             if (open[0] != null) {
@@ -415,10 +519,22 @@ public final class MainActivity extends Activity implements EqEngine.Listener {
             }
             openAutoImport("");
         });
-        box.addView(importButton);
-        box.addView(text("AutoEq by Jaakko Pasanen, MIT. Import takes a ParametricEQ or GraphicEQ file.", 11, MUTED, false));
+        pasteButton.setOnClickListener(v -> {
+            String pasted = clipboardText();
+            if (open[0] != null) {
+                open[0].setOnDismissListener(null);
+                open[0].dismiss();
+            }
+            openAutoImport(pasted);
+        });
+        actions.addView(importButton, weight());
+        actions.addView(spacer(8));
+        actions.addView(pasteButton, weight());
+        box.addView(actions);
+        box.addView(text("AutoEq by Jaakko Pasanen, MIT. Paste or import ParametricEQ, GraphicEQ, or squig text.", 11, MUTED, false));
+        refill.run();
         AlertDialog dialog = new AlertDialog.Builder(this)
-            .setTitle("AutoEq")
+            .setTitle("AutoEq · " + AutoEq.size())
             .setView(box)
             .setNegativeButton("Close", null)
             .create();
@@ -441,11 +557,39 @@ public final class MainActivity extends Activity implements EqEngine.Listener {
     }
 
     private void applyAuto(String name) {
-        prefs = new Prefs(prefs.power, prefs.bypass, prefs.preset, prefs.bandCount, prefs.bands, prefs.clarity, prefs.ambience, prefs.punch, prefs.width, prefs.bass, true, name);
+        prefs = prefs.withAuto(true, name);
         rememberAuto();
         prefs.save(this);
         push();
         paint();
+    }
+
+    private float listeningPhon() {
+        android.media.AudioManager audio = (android.media.AudioManager) getSystemService(AUDIO_SERVICE);
+        if (audio == null) return 80f;
+        int max = Math.max(1, audio.getStreamMaxVolume(android.media.AudioManager.STREAM_MUSIC));
+        int vol = audio.getStreamVolume(android.media.AudioManager.STREAM_MUSIC);
+        float ref = Math.max(0.2f, prefs.loudRef / 100f);
+        float phon = 80f * (vol / (float) max) / ref;
+        if (phon < 30f) return 30f;
+        if (phon > 90f) return 90f;
+        return phon;
+    }
+
+    private String clipboardText() {
+        ClipboardManager clipboard = (ClipboardManager) getSystemService(CLIPBOARD_SERVICE);
+        if (clipboard == null || !clipboard.hasPrimaryClip() || clipboard.getPrimaryClip() == null) return "";
+        if (clipboard.getPrimaryClip().getItemCount() == 0) return "";
+        CharSequence text = clipboard.getPrimaryClip().getItemAt(0).getText();
+        if (text == null) return "";
+        String value = text.toString();
+        return value.length() > 200000 ? value.substring(0, 200000) : value;
+    }
+
+    private static String shortFilter(String name) {
+        if ("oratory1990".equals(name)) return "oratory";
+        if ("Innerfidelity".equals(name)) return "InnerFi";
+        return name;
     }
 
     private void rememberAuto() {

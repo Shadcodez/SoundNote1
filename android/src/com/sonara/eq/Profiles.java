@@ -199,6 +199,61 @@ final class Profiles {
         return preamp + db[n - 1];
     }
 
+    /**
+     * ISO 226:2003 difference, in dB, between the listening level and the reference.
+     * At 1 kHz the contours meet, so the result is 0 there. Positive means a boost.
+     */
+    static float loudnessDb(float freq, float phon, float refPhon) {
+        if (freq <= 0f) return 0f;
+        float db = contour(freq, phon) - contour(freq, refPhon);
+        if (db > 12f) return 12f;
+        if (db < -8f) return -8f;
+        return db;
+    }
+
+    private static float contour(float freq, float phon) {
+        float level = phon < 30f ? 30f : (phon > 90f ? 90f : phon);
+        if (freq <= LOUD_HZ[0]) return spl(0, level) - level;
+        int last = LOUD_HZ.length - 1;
+        if (freq >= LOUD_HZ[last]) return spl(last, level) - level;
+        int i = 1;
+        while (i < last && LOUD_HZ[i] < freq) i++;
+        double a = Math.log(LOUD_HZ[i - 1]);
+        double b = Math.log(LOUD_HZ[i]);
+        float t = (float) ((Math.log(freq) - a) / (b - a));
+        float lo = spl(i - 1, level) - level;
+        float hi = spl(i, level) - level;
+        return lo + (hi - lo) * t;
+    }
+
+    /** Sound pressure minus the phon level, from ISO 226:2003 equation (1) and Table 1. */
+    private static float spl(int index, float phon) {
+        double af = LOUD_AF[index];
+        double lu = LOUD_LU[index];
+        double tf = LOUD_TF[index];
+        double afTerm = 4.47e-3 * (Math.pow(10.0, 0.025 * phon) - 1.15)
+            + Math.pow(0.4 * Math.pow(10.0, ((tf + lu) / 10.0) - 9.0), af);
+        if (afTerm < 1e-12) afTerm = 1e-12;
+        return (float) ((10.0 / af) * Math.log10(afTerm) - lu + 94.0);
+    }
+
+    private static final float[] LOUD_HZ = {
+        20, 25, 31.5f, 40, 50, 63, 80, 100, 125, 160, 200, 250, 315, 400, 500,
+        630, 800, 1000, 1250, 1600, 2000, 2500, 3150, 4000, 5000, 6300, 8000, 10000, 12500
+    };
+    private static final float[] LOUD_AF = {
+        0.532f, 0.506f, 0.480f, 0.455f, 0.432f, 0.409f, 0.387f, 0.367f, 0.349f, 0.330f, 0.315f, 0.301f, 0.288f, 0.276f, 0.267f,
+        0.259f, 0.253f, 0.250f, 0.246f, 0.244f, 0.243f, 0.243f, 0.243f, 0.242f, 0.242f, 0.245f, 0.254f, 0.271f, 0.301f
+    };
+    private static final float[] LOUD_LU = {
+        -31.6f, -27.2f, -23.0f, -19.1f, -15.9f, -13.0f, -10.3f, -8.1f, -6.2f, -4.5f, -3.1f, -2.0f, -1.1f, -0.4f, 0.0f,
+        0.3f, 0.5f, 0.0f, -2.7f, -4.1f, -1.0f, 1.7f, 2.5f, 1.2f, -2.1f, -7.1f, -11.2f, -10.7f, -3.1f
+    };
+    private static final float[] LOUD_TF = {
+        78.5f, 68.7f, 59.5f, 51.1f, 44.0f, 37.5f, 31.5f, 26.5f, 22.1f, 17.9f, 14.4f, 11.4f, 8.6f, 6.2f, 4.4f,
+        3.0f, 2.2f, 2.4f, 3.5f, 1.7f, -1.3f, -4.2f, -6.0f, -5.4f, -1.5f, 6.0f, 12.6f, 13.9f, 12.3f
+    };
+
     private static Biquad peak(double f0, double q, double gainDb) {
         double amp = Math.pow(10.0, gainDb / 40.0);
         double w0 = 2.0 * Math.PI * f0 / 48000.0;

@@ -18,8 +18,12 @@ final class Prefs {
     final int bass;
     final boolean autoOn;
     final String autoName;
+    final boolean loudOn;
+    final int loudRef;
+    final boolean autoStack;
+    final boolean fine;
 
-    Prefs(boolean power, boolean bypass, String preset, int bandCount, float[] bands, int clarity, int ambience, int punch, int width, int bass, boolean autoOn, String autoName) {
+    Prefs(boolean power, boolean bypass, String preset, int bandCount, float[] bands, int clarity, int ambience, int punch, int width, int bass, boolean autoOn, String autoName, boolean loudOn, int loudRef, boolean autoStack, boolean fine) {
         this.power = power;
         this.bypass = bypass;
         this.preset = preset;
@@ -32,10 +36,22 @@ final class Prefs {
         this.bass = bass;
         this.autoOn = autoOn;
         this.autoName = autoName == null ? "" : autoName;
+        this.loudOn = loudOn;
+        this.loudRef = Math.max(40, Math.min(100, loudRef));
+        this.autoStack = autoStack;
+        this.fine = fine;
     }
 
     Prefs derive(boolean power, boolean bypass, String preset, int bandCount, float[] bands, int clarity, int ambience, int punch, int width, int bass) {
-        return new Prefs(power, bypass, preset, bandCount, bands, clarity, ambience, punch, width, bass, autoOn, autoName);
+        return new Prefs(power, bypass, preset, bandCount, bands, clarity, ambience, punch, width, bass, autoOn, autoName, loudOn, loudRef, autoStack, fine);
+    }
+
+    Prefs withAuto(boolean on, String name) {
+        return new Prefs(power, bypass, preset, bandCount, bands, clarity, ambience, punch, width, bass, on, name == null ? "" : name, loudOn, loudRef, autoStack, fine);
+    }
+
+    Prefs withTune(boolean loudOn, int loudRef, boolean autoStack, boolean fine) {
+        return new Prefs(power, bypass, preset, bandCount, bands, clarity, ambience, punch, width, bass, autoOn, autoName, loudOn, loudRef, autoStack, fine);
     }
 
     static String activeSlot = "speaker";
@@ -63,7 +79,11 @@ final class Prefs {
             p.getInt("width", music.width),
             p.getInt("bass", music.bass),
             p.getBoolean("autoOn", false),
-            p.getString("autoName", "")
+            p.getString("autoName", ""),
+            p.getBoolean("loudOn", false),
+            p.getInt("loudRef", 100),
+            p.getBoolean("autoStack", true),
+            p.getBoolean("fine", false)
         );
     }
 
@@ -82,6 +102,10 @@ final class Prefs {
             .putInt("bass", bass)
             .putBoolean("autoOn", autoOn)
             .putString("autoName", autoName)
+            .putBoolean("loudOn", loudOn)
+            .putInt("loudRef", loudRef)
+            .putBoolean("autoStack", autoStack)
+            .putBoolean("fine", fine)
             .putBoolean("has." + activeSlot, true)
             .putString(activeSlot + ".preset", preset)
             .putInt(activeSlot + ".bandCount", bandCount)
@@ -115,7 +139,11 @@ final class Prefs {
             p.getInt(slot + ".width", music.width),
             p.getInt(slot + ".bass", music.bass),
             p.getBoolean(slot + ".autoOn", false),
-            p.getString(slot + ".autoName", "")
+            p.getString(slot + ".autoName", ""),
+            p.getBoolean("loudOn", false),
+            p.getInt("loudRef", 100),
+            p.getBoolean("autoStack", true),
+            p.getBoolean("fine", false)
         );
     }
 

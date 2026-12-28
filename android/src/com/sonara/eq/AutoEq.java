@@ -44,18 +44,24 @@ final class AutoEq {
         final Filter[] filters;
         final float[] graphicHz;
         final float[] graphicDb;
+        final String source;
 
         Entry(String name, float preamp, float[] gains) {
-            this(name, preamp, gains, null, null, null);
+            this(name, preamp, gains, null, null, null, "");
         }
 
         Entry(String name, float preamp, float[] gains, Filter[] filters, float[] graphicHz, float[] graphicDb) {
+            this(name, preamp, gains, filters, graphicHz, graphicDb, "");
+        }
+
+        Entry(String name, float preamp, float[] gains, Filter[] filters, float[] graphicHz, float[] graphicDb, String source) {
             this.name = name;
             this.preamp = preamp;
             this.gains = gains;
             this.filters = filters;
             this.graphicHz = graphicHz;
             this.graphicDb = graphicDb;
+            this.source = source == null ? "" : source;
         }
     }
 
@@ -102,13 +108,29 @@ final class AutoEq {
     }
 
     static List<String> search(String query, int limit) {
-        if (query == null) return Collections.emptyList();
-        String needle = query.trim().toLowerCase(Locale.US);
-        if (needle.length() < 2) return Collections.emptyList();
-        List<String> hits = new ArrayList<>();
-        collect(custom, needle, hits, limit);
-        collect(packed, needle, hits, limit);
-        return hits;
+        return search(query, "All", limit);
+    }
+
+    static List<String> search(String query, String filter, int limit) {
+        String needle = query == null ? "" : query.trim().toLowerCase(Locale.US);
+        String gate = filter == null || filter.isEmpty() ? "All" : filter;
+        boolean typed = needle.length() >= 2;
+        boolean gated = !"All".equals(gate);
+        if (!typed && !gated) return Collections.emptyList();
+        List<Scored> hits = new ArrayList<>();
+        collect(custom, needle, gate, hits, limit);
+        collect(packed, needle, gate, hits, limit);
+        Collections.sort(hits, (a, b) -> a.rank == b.rank ? a.name.compareToIgnoreCase(b.name) : a.rank - b.rank);
+        List<String> names = new ArrayList<>();
+        for (Scored hit : hits) {
+            if (names.size() >= limit) break;
+            names.add(hit.name);
+        }
+        return names;
+    }
+
+    static String[] filters() {
+        return new String[] {"All", "Harman", "Diffuse", "oratory1990", "crinacle", "Rtings", "Innerfidelity"};
     }
 
     /** EqualizerAPO ParametricEQ or GraphicEQ text. Null if nothing usable was found. */
@@ -167,11 +189,42 @@ final class AutoEq {
         writeCustom(context);
     }
 
-    private static void collect(Entry[] source, String needle, List<String> hits, int limit) {
-        for (Entry entry : source) {
-            if (hits.size() >= limit) return;
-            if (entry.name.toLowerCase(Locale.US).contains(needle)) hits.add(entry.name);
+    private static final class Scored {
+        final String name;
+        final int rank;
+
+        Scored(String name, int rank) {
+            this.name = name;
+            this.rank = rank;
         }
+    }
+
+    private static void collect(Entry[] source, String needle, String gate, List<Scored> hits, int limit) {
+        for (Entry entry : source) {
+            if (!allows(entry, gate)) continue;
+            String lower = entry.name.toLowerCase(Locale.US);
+            int rank = rank(lower, needle);
+            if (rank < 0) continue;
+            hits.add(new Scored(entry.name, rank));
+        }
+    }
+
+    private static int rank(String lower, String needle) {
+        if (needle.isEmpty()) return 3;
+        if (lower.startsWith(needle)) return 0;
+        int at = lower.indexOf(needle);
+        if (at < 0) return -1;
+        if (at > 0 && (lower.charAt(at - 1) == ' ' || lower.charAt(at - 1) == '(')) return 1;
+        return 2;
+    }
+
+    private static boolean allows(Entry entry, String gate) {
+        if ("All".equals(gate)) return true;
+        String lower = entry.name.toLowerCase(Locale.US);
+        if ("Harman".equals(gate)) return lower.contains("harman");
+        if ("Diffuse".equals(gate)) return lower.contains("diffuse");
+        if (entry.source.equalsIgnoreCase(gate)) return true;
+        return lower.contains(" · " + gate.toLowerCase(Locale.US));
     }
 
     private static Entry[] readPacked(Context context) {
@@ -179,22 +232,60 @@ final class AutoEq {
              DataInputStream in = new DataInputStream(new BufferedInputStream(raw))) {
             byte[] magic = new byte[4];
             in.readFully(magic);
-            if (magic[0] != 'S' || magic[1] != 'N' || magic[2] != 'Q' || magic[3] != 'E') return new Entry[0];
             int count = in.readUnsignedShort();
-            Entry[] list = new Entry[count];
-            for (int i = 0; i < count; i++) {
-                int length = in.readUnsignedByte();
-                byte[] nameBytes = new byte[length];
-                in.readFully(nameBytes);
-                float preamp = in.readShort() / 10f;
-                float[] gains = new float[10];
-                for (int b = 0; b < 10; b++) gains[b] = in.readShort() / 10f;
-                list[i] = new Entry(new String(nameBytes, StandardCharsets.UTF_8), preamp, gains);
-            }
-            return list;
+            if (magic[0] == 'S' && magic[1] == 'N' && magic[2] == 'Q' && magic[3] == '2') return readMixed(in, count);
+            if (magic[0] == 'S' && magic[1] == 'N' && magic[2] == 'Q' && magic[3] == 'E') return readFixed(in, count);
+            return new Entry[0];
         } catch (IOException ignored) {
             return new Entry[0];
         }
+    }
+
+    private static Entry[] readFixed(DataInputStream in, int count) throws IOException {
+        Entry[] list = new Entry[count];
+        for (int i = 0; i < count; i++) {
+            int length = in.readUnsignedByte();
+            byte[] nameBytes = new byte[length];
+            in.readFully(nameBytes);
+            float preamp = in.readShort() / 10f;
+            float[] gains = new float[10];
+            for (int b = 0; b < 10; b++) gains[b] = in.readShort() / 10f;
+            list[i] = new Entry(new String(nameBytes, StandardCharsets.UTF_8), preamp, gains);
+        }
+        return list;
+    }
+
+    private static Entry[] readMixed(DataInputStream in, int count) throws IOException {
+        Entry[] list = new Entry[count];
+        for (int i = 0; i < count; i++) {
+            int length = in.readUnsignedByte();
+            byte[] nameBytes = new byte[length];
+            in.readFully(nameBytes);
+            int sourceLength = in.readUnsignedByte();
+            byte[] sourceBytes = new byte[sourceLength];
+            in.readFully(sourceBytes);
+            float preamp = in.readShort() / 10f;
+            String name = new String(nameBytes, StandardCharsets.UTF_8);
+            String source = new String(sourceBytes, StandardCharsets.UTF_8);
+            int kind = in.readUnsignedByte();
+            if (kind == 1) {
+                int n = in.readUnsignedByte();
+                Filter[] filters = new Filter[n];
+                for (int f = 0; f < n; f++) {
+                    int filterKind = in.readUnsignedByte();
+                    float freq = in.readUnsignedShort();
+                    float gain = in.readShort() / 10f;
+                    float q = in.readUnsignedShort() / 100f;
+                    filters[f] = new Filter(filterKind, freq, gain, q);
+                }
+                list[i] = new Entry(name, preamp, null, filters, null, null, source);
+            } else {
+                float[] gains = new float[10];
+                for (int b = 0; b < 10; b++) gains[b] = in.readShort() / 10f;
+                list[i] = new Entry(name, preamp, gains, null, null, null, source);
+            }
+        }
+        return list;
     }
 
     private static File file(Context context) {

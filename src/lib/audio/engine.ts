@@ -1,6 +1,6 @@
 import { renderDemoLoop } from "@/lib/audio/demo";
 import { BANDS, type Effects } from "@/lib/audio/profiles";
-import { CLARITY_DB, CLARITY_HZ, preampDb } from "@/lib/audio/response";
+import { CLARITY_DB, CLARITY_HZ, loudnessDb, preampDb } from "@/lib/audio/response";
 import type { AutoProfile } from "@/lib/audio/autoeq";
 import { AUTO_HZ, graphicAt } from "@/lib/audio/autoeq";
 
@@ -13,6 +13,8 @@ export type EngineSnapshot = {
   volume: number;
   bypass: boolean;
   auto?: AutoProfile | null;
+  loudPhon?: number | null;
+  faders?: boolean;
 };
 
 function expandCurve(ratio: number, gateDb: number): Float32Array<ArrayBuffer> {
@@ -52,6 +54,9 @@ export class PreviewEngine {
   private autoPre: GainNode | null = null;
   private autoFilters: BiquadFilterNode[] = [];
   private autoExtra: BiquadFilterNode[] = [];
+  private loudDry: GainNode | null = null;
+  private loudWet: GainNode | null = null;
+  private loudFilters: BiquadFilterNode[] = [];
   private punchBands: WaveShaperNode[] = [];
   private punchGain: GainNode[] = [];
   private makeup: GainNode | null = null;
@@ -286,6 +291,30 @@ export class PreviewEngine {
     clarity.gain.value = 0;
     bass.connect(clarity);
 
+    const loudDry = ctx.createGain();
+    const loudWet = ctx.createGain();
+    loudDry.gain.value = 1;
+    loudWet.gain.value = 0;
+    const loudFreqs = [40, 100, 250, 1000, 4000, 10000];
+    const loudFilters = loudFreqs.map((freq) => {
+      const filter = ctx.createBiquadFilter();
+      filter.type = "peaking";
+      filter.frequency.value = freq;
+      filter.Q.value = 0.9;
+      filter.gain.value = 0;
+      return filter;
+    });
+    clarity.connect(loudDry);
+    clarity.connect(loudFilters[0]!);
+    loudFilters.reduce((prev, next) => {
+      prev.connect(next);
+      return next;
+    });
+    loudFilters[loudFilters.length - 1]!.connect(loudWet);
+    const loudSum = ctx.createGain();
+    loudDry.connect(loudSum);
+    loudWet.connect(loudSum);
+
     const autoDry = ctx.createGain();
     const autoWet = ctx.createGain();
     const autoPre = ctx.createGain();
@@ -300,12 +329,12 @@ export class PreviewEngine {
       filter.gain.value = 0;
       return filter;
     });
-    clarity.connect(autoDry);
+    loudSum.connect(autoDry);
     autoFilters.reduce((prev, next) => {
       prev.connect(next);
       return next;
     });
-    clarity.connect(autoFilters[0]!);
+    loudSum.connect(autoFilters[0]!);
     const autoExtra = Array.from({ length: 12 }, () => {
       const filter = ctx.createBiquadFilter();
       filter.type = "peaking";
@@ -448,6 +477,9 @@ export class PreviewEngine {
     this.autoPre = autoPre;
     this.autoFilters = autoFilters;
     this.autoExtra = autoExtra;
+    this.loudDry = loudDry;
+    this.loudWet = loudWet;
+    this.loudFilters = loudFilters;
     this.punchBands = punchBands;
     this.punchGain = punchGain;
     this.makeup = makeup;
@@ -465,9 +497,10 @@ export class PreviewEngine {
     const now = ctx.currentTime;
     const tau = 0.02;
     const hear = snapshot.power && !snapshot.bypass;
+    const faders = snapshot.faders !== false;
     this.ensureChain(snapshot.freqs, snapshot.q);
     snapshot.bands.forEach((gain, index) => {
-      this.bands[index]?.gain.setTargetAtTime(gain, now, tau);
+      this.bands[index]?.gain.setTargetAtTime(faders ? gain : 0, now, tau);
     });
     for (let index = snapshot.bands.length; index < this.bands.length; index++) {
       this.bands[index]?.gain.setTargetAtTime(0, now, tau);
@@ -484,6 +517,8 @@ export class PreviewEngine {
       ctx.sampleRate,
       snapshot.effects.punch,
       hear ? snapshot.auto ?? null : null,
+      hear ? snapshot.loudPhon ?? null : null,
+      faders,
     );
     this.trim.gain.setTargetAtTime(10 ** (-cut / 20), now, tau);
 
@@ -512,6 +547,15 @@ export class PreviewEngine {
       filter.frequency.setTargetAtTime(spec.freq, now, tau);
       filter.Q.setTargetAtTime(spec.q || 0.707, now, tau);
       filter.gain.setTargetAtTime(spec.gain, now, tau);
+    });
+
+    const loud = snapshot.loudPhon != null && hear;
+    this.loudDry?.gain.setTargetAtTime(loud ? 0 : 1, now, tau);
+    this.loudWet?.gain.setTargetAtTime(loud ? 1 : 0, now, tau);
+    const loudFreqs = [40, 100, 250, 1000, 4000, 10000];
+    this.loudFilters.forEach((filter, index) => {
+      const freq = loudFreqs[index] ?? 1000;
+      filter.gain.setTargetAtTime(loud && snapshot.loudPhon != null ? loudnessDb(freq, snapshot.loudPhon, 80) : 0, now, tau);
     });
 
     const punch = snapshot.effects.punch / 100;

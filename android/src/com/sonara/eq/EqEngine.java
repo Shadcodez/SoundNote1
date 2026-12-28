@@ -41,6 +41,8 @@ final class EqEngine {
     }
 
     private static final int SESSION = 0;
+    private static final float[] Z10 = new float[10];
+    private static final float[] Z31 = new float[31];
     private static final float[] MBC_HZ = {150, 500, 1600, 5000, 12000};
     /** Downward expansion. Lows open up; highs stay at 1 so they are not gated. */
     private static final float[] MBC_EXPAND = {4.0f, 2.2f, 1.2f, 1f, 1f};
@@ -67,6 +69,8 @@ final class EqEngine {
     private boolean mbcActive;
     private int sliceCount;
     private float preampDb;
+    private int lastVolume = -1;
+    private float loudPhon = 80f;
 
     private final AudioDeviceCallback devices = new AudioDeviceCallback() {
         @Override
@@ -96,11 +100,17 @@ final class EqEngine {
             if (!open) return;
             boolean offload = offloadActive();
             String route = describeRoute();
-            if (offload != state.offload || !route.equals(state.route)) {
+            boolean routeChanged = offload != state.offload || !route.equals(state.route);
+            if (routeChanged) {
                 state.offload = offload;
                 state.route = route;
-                publish();
             }
+            boolean loudChanged = current != null && current.loudOn && volumeMoved();
+            if (loudChanged && !current.bypass) {
+                if (dynamics != null) writeDynamics(dynamics, current);
+                else if (equalizer != null) writeEqualizer(equalizer, current);
+            }
+            if (routeChanged || loudChanged) publish();
             handler.postDelayed(this, 1200);
         }
     };
@@ -175,11 +185,19 @@ final class EqEngine {
             float[] edges = Profiles.sliceEdges(slices);
             measure(prefs);
             float[] pre = sliceAverages(prefs, edges);
+            float rawMax = 0f;
+            float rawMin = 0f;
+            for (float value : pre) {
+                if (value > rawMax) rawMax = value;
+                if (value < rawMin) rawMin = value;
+            }
+            boolean shift = rawMax > 22f || rawMin < -22f;
             for (int i = 0; i < edges.length; i++) {
-                effect.setPreEqBandAllChannelsTo(i, new DynamicsProcessing.EqBand(true, edges[i], clamp(pre[i], -24f, 24f)));
+                float band = shift ? pre[i] - preampDb : pre[i];
+                effect.setPreEqBandAllChannelsTo(i, new DynamicsProcessing.EqBand(true, edges[i], clamp(band, -24f, 24f)));
             }
             effect.setPostEqBandAllChannelsTo(0, new DynamicsProcessing.EqBand(true, 48000f, 0f));
-            effect.setInputGainAllChannelsTo(-preampDb);
+            effect.setInputGainAllChannelsTo(shift ? 0f : -preampDb);
             float punch = prefs.punch / 100f;
             if (mbcActive) writeMbc(effect, punch);
             effect.setLimiterAllChannelsTo(new DynamicsProcessing.Limiter(
@@ -193,6 +211,7 @@ final class EqEngine {
     }
 
     private void measure(Prefs prefs) {
+        readVolume(prefs);
         int n = 128;
         float peak = 0f;
         for (int i = 0; i < n; i++) {
@@ -202,8 +221,9 @@ final class EqEngine {
         }
         float q = prefs.bandCount >= 31 ? 4.32f : 1.4f;
         AutoEq.Entry auto = prefs.autoOn ? AutoEq.find(prefs.autoName) : null;
+        float[] shaped = prefs.autoOn && !prefs.autoStack ? (prefs.bandCount >= 31 ? Z31 : Z10) : prefs.bands;
         float impulse = Profiles.samplePeakDb(
-            prefs.bands,
+            shaped,
             Profiles.freqsFor(prefs.bandCount),
             q,
             prefs.bass * 0.1f,
@@ -211,6 +231,18 @@ final class EqEngine {
             auto
         );
         if (impulse > peak) peak = impulse;
+        if (auto != null && auto.filters != null) {
+            for (AutoEq.Filter filter : auto.filters) {
+                float db = levelAt(prefs, filter.freq);
+                if (db > peak) peak = db;
+            }
+        }
+        if (auto != null && auto.graphicHz != null) {
+            for (float hz : auto.graphicHz) {
+                float db = levelAt(prefs, hz);
+                if (db > peak) peak = db;
+            }
+        }
         if (mbcActive) peak += prefs.punch / 100f;
         if (peak > 0.2f) peak += 1f;
         preampDb = Math.max(0f, peak);
@@ -219,18 +251,28 @@ final class EqEngine {
     private float[] sliceAverages(Prefs prefs, float[] edges) {
         float[] out = new float[edges.length];
         float prev = 20f;
+        int samples = prefs.fine ? 16 : 8;
+        AutoEq.Entry fineEntry = prefs.fine && prefs.autoOn ? AutoEq.find(prefs.autoName) : null;
         for (int i = 0; i < edges.length; i++) {
             float top = Math.min(edges[i], 20000f);
             if (top <= prev) {
                 out[i] = levelAt(prefs, Math.max(prev, 20f));
             } else {
-                int n = 8;
                 double sum = 0;
-                for (int k = 0; k < n; k++) {
-                    double freq = prev * Math.pow(top / (double) prev, (k + 0.5) / (double) n);
+                int count = 0;
+                for (int k = 0; k < samples; k++) {
+                    double freq = prev * Math.pow(top / (double) prev, (k + 0.5) / (double) samples);
                     sum += levelAt(prefs, (float) freq);
+                    count++;
                 }
-                out[i] = (float) (sum / n);
+                if (fineEntry != null && fineEntry.filters != null) {
+                    for (AutoEq.Filter filter : fineEntry.filters) {
+                        if (filter.freq < prev || filter.freq >= top) continue;
+                        sum += levelAt(prefs, filter.freq);
+                        count++;
+                    }
+                }
+                out[i] = count == 0 ? 0f : (float) (sum / count);
             }
             prev = Math.max(edges[i], prev);
         }
@@ -241,11 +283,33 @@ final class EqEngine {
         float q = prefs.bandCount >= 31 ? 4.32f : 1.4f;
         float bassDb = prefs.bass * 0.1f;
         float clarityDb = prefs.clarity * Profiles.CLARITY_DB / 100f;
-        float db = Profiles.targetDb(freq, prefs.bands, Profiles.freqsFor(prefs.bandCount), q, bassDb, clarityDb);
-        if (!prefs.autoOn) return db;
-        AutoEq.Entry entry = AutoEq.find(prefs.autoName);
-        if (entry == null) return db;
-        return db + AutoEq.addedDb(freq, entry);
+        float[] gains = prefs.autoOn && !prefs.autoStack ? (prefs.bandCount >= 31 ? Z31 : Z10) : prefs.bands;
+        float db = Profiles.targetDb(freq, gains, Profiles.freqsFor(prefs.bandCount), q, bassDb, clarityDb);
+        if (prefs.autoOn) {
+            AutoEq.Entry entry = AutoEq.find(prefs.autoName);
+            if (entry != null) db += AutoEq.addedDb(freq, entry);
+        }
+        if (prefs.loudOn) db += Profiles.loudnessDb(freq, loudPhon, 80f);
+        return db;
+    }
+
+    private boolean volumeMoved() {
+        int vol = audioManager.getStreamVolume(AudioManager.STREAM_MUSIC);
+        if (vol == lastVolume) return false;
+        lastVolume = vol;
+        return true;
+    }
+
+    private void readVolume(Prefs prefs) {
+        int max = Math.max(1, audioManager.getStreamMaxVolume(AudioManager.STREAM_MUSIC));
+        int vol = audioManager.getStreamVolume(AudioManager.STREAM_MUSIC);
+        lastVolume = vol;
+        float fraction = vol / (float) max;
+        float ref = Math.max(0.2f, prefs.loudRef / 100f);
+        float phon = 80f * fraction / ref;
+        if (phon < 30f) phon = 30f;
+        if (phon > 90f) phon = 90f;
+        loudPhon = phon;
     }
 
     private void writeMbc(DynamicsProcessing effect, float punch) {
@@ -521,8 +585,23 @@ final class EqEngine {
         if (prefs == null || !prefs.power || prefs.bypass) return "Off";
         if (!state.attached) return "Unable";
         if (!state.hasControl) return "No control";
-        if (equalizer != null) return "Defaulting to bands";
-        return "On";
+        if (equalizer != null) return "Defaulting to bands" + extra(prefs);
+        return "On" + extra(prefs);
+    }
+
+    private String extra(Prefs prefs) {
+        String suffix = "";
+        if (prefs.autoOn && prefs.autoName != null && !prefs.autoName.isEmpty()) {
+            String name = prefs.autoName;
+            if (name.length() > 26) name = name.substring(0, 25) + "…";
+            suffix += " · " + name;
+        }
+        if (prefs.loudOn) {
+            float add = Profiles.loudnessDb(80f, loudPhon, 80f);
+            if (add >= 0.4f) suffix += String.format(java.util.Locale.US, " · loudness +%.0f", add);
+            else suffix += " · loudness idle";
+        }
+        return suffix;
     }
 
     private String effectsLine(Prefs prefs) {

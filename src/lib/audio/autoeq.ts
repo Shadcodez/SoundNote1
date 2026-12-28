@@ -12,6 +12,7 @@ export type AutoProfile = {
   filters?: AutoFilter[];
   graphicHz?: number[];
   graphicDb?: number[];
+  source?: string;
 };
 
 const AUTO_HZ = [31, 62, 125, 250, 500, 1000, 2000, 4000, 8000, 16000];
@@ -51,21 +52,46 @@ export function loadAutoEq(): Promise<AutoProfile[]> {
   return loading;
 }
 
-export function searchAuto(query: string, limit = 40): AutoProfile[] {
+export function searchAuto(query: string, limit = 40, filter = "All"): AutoProfile[] {
   const needle = query.trim().toLowerCase();
-  if (needle.length < 2) return [];
+  const gate = filter || "All";
+  const typed = needle.length >= 2;
+  const gated = gate !== "All";
+  if (!typed && !gated) return [];
   const pool = [...(custom.length ? custom : readCustom()), ...(list ?? [])];
-  const hits: AutoProfile[] = [];
+  const hits: { entry: AutoProfile; rank: number }[] = [];
   const seen = new Set<string>();
   for (const entry of pool) {
-    if (seen.has(entry.name)) continue;
+    if (seen.has(entry.name) || !allows(entry, gate)) continue;
     seen.add(entry.name);
-    if (entry.name.toLowerCase().includes(needle)) {
-      hits.push(entry);
-      if (hits.length >= limit) break;
-    }
+    const rank = rankOf(entry.name.toLowerCase(), needle);
+    if (rank < 0) continue;
+    hits.push({ entry, rank });
   }
-  return hits;
+  hits.sort((a, b) => a.rank - b.rank || a.entry.name.localeCompare(b.entry.name));
+  return hits.slice(0, limit).map((hit) => hit.entry);
+}
+
+export function autoFilters(): string[] {
+  return ["All", "Harman", "Diffuse", "oratory1990", "crinacle", "Rtings", "Innerfidelity"];
+}
+
+function rankOf(lower: string, needle: string): number {
+  if (!needle) return 3;
+  if (lower.startsWith(needle)) return 0;
+  const at = lower.indexOf(needle);
+  if (at < 0) return -1;
+  if (at > 0 && (lower[at - 1] === " " || lower[at - 1] === "(")) return 1;
+  return 2;
+}
+
+function allows(entry: AutoProfile, gate: string): boolean {
+  if (gate === "All") return true;
+  const lower = entry.name.toLowerCase();
+  if (gate === "Harman") return lower.includes("harman");
+  if (gate === "Diffuse") return lower.includes("diffuse");
+  if ((entry.source ?? "").toLowerCase() === gate.toLowerCase()) return true;
+  return lower.includes(` · ${gate.toLowerCase()}`);
 }
 
 export function findAuto(name: string): AutoProfile | null {
@@ -183,16 +209,59 @@ function decode(buffer: ArrayBuffer): AutoProfile[] {
   const view = new DataView(buffer);
   if (view.byteLength < 6) return [];
   const magic = String.fromCharCode(view.getUint8(0), view.getUint8(1), view.getUint8(2), view.getUint8(3));
-  if (magic !== "SNQE") return [];
   const count = view.getUint16(4, false);
+  const bytes = new Uint8Array(buffer);
   const out: AutoProfile[] = [];
   let offset = 6;
-  const bytes = new Uint8Array(buffer);
+  const text = new TextDecoder();
+  if (magic === "SNQ2") {
+    for (let i = 0; i < count; i++) {
+      if (offset >= view.byteLength) break;
+      const length = bytes[offset] ?? 0;
+      offset += 1;
+      const name = text.decode(bytes.subarray(offset, offset + length));
+      offset += length;
+      const sourceLength = bytes[offset] ?? 0;
+      offset += 1;
+      const source = text.decode(bytes.subarray(offset, offset + sourceLength));
+      offset += sourceLength;
+      const preamp = view.getInt16(offset, false) / 10;
+      offset += 2;
+      const kind = bytes[offset] ?? 0;
+      offset += 1;
+      if (kind === 1) {
+        const n = bytes[offset] ?? 0;
+        offset += 1;
+        const filters: AutoFilter[] = [];
+        for (let f = 0; f < n; f++) {
+          const filterKind = bytes[offset] ?? 0;
+          offset += 1;
+          const freq = view.getUint16(offset, false);
+          offset += 2;
+          const gain = view.getInt16(offset, false) / 10;
+          offset += 2;
+          const q = view.getUint16(offset, false) / 100;
+          offset += 2;
+          filters.push({ type: filterKind === 1 ? "ls" : filterKind === 2 ? "hs" : "pk", freq, gain, q });
+        }
+        out.push({ name, preamp, gains: [], filters, source });
+      } else {
+        const gains: number[] = [];
+        for (let band = 0; band < 10; band++) {
+          gains.push(view.getInt16(offset, false) / 10);
+          offset += 2;
+        }
+        out.push({ name, preamp, gains, source });
+      }
+    }
+    return out;
+  }
+  if (magic !== "SNQE") return [];
   for (let i = 0; i < count; i++) {
     if (offset + 23 > view.byteLength) break;
     const length = bytes[offset] ?? 0;
     offset += 1;
-    const name = new TextDecoder().decode(bytes.subarray(offset, offset + length));
+    const name = text.decode(bytes.subarray(offset, offset + length));
     offset += length;
     const preamp = view.getInt16(offset, false) / 10;
     offset += 2;

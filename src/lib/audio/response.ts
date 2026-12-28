@@ -77,15 +77,19 @@ export function preampDb(
   fs = 48000,
   punch = 0,
   auto: AutoProfile | null = null,
+  loudPhon: number | null = null,
+  faders = true,
 ): number {
   const n = 128;
   const freqs = Array.from({ length: n }, (_, i) => 20 * (20000 / 20) ** (i / (n - 1)));
+  if (auto?.filters) for (const filter of auto.filters) freqs.push(filter.freq);
+  if (auto?.graphicHz) freqs.push(...auto.graphicHz);
   const post = Math.max(0, Math.min(100, punch)) / 100;
   let peak = 0;
-  for (const db of responseDb(freqs, bands, centers, q, bass, clarity, fs, auto)) {
+  for (const db of responseDb(freqs, bands, centers, q, bass, clarity, fs, auto, loudPhon, faders)) {
     if (db > peak) peak = db;
   }
-  const impulse = impulsePeak(bands, centers, q, bass, clarity, fs, auto);
+  const impulse = impulsePeak(faders ? bands : bands.map(() => 0), centers, q, bass, clarity, fs, auto);
   if (impulse > peak) peak = impulse;
   peak += post;
   if (peak > 0.2) peak += 1;
@@ -101,8 +105,10 @@ export function responseDb(
   clarity = 0,
   fs = 48000,
   auto: AutoProfile | null = null,
+  loudPhon: number | null = null,
+  faders = true,
 ): number[] {
-  const filters = centers.map((f0, i) => peaking(fs, f0, q, bands[i] ?? 0));
+  const filters = centers.map((f0, i) => peaking(fs, f0, q, faders ? bands[i] ?? 0 : 0));
   const shelf = lowshelf(fs, 80, (bass / 100) * 10);
   const air = highshelf(fs, CLARITY_HZ, (clarity / 100) * CLARITY_DB);
   const { coeffs, gain } = autoChain(fs, auto);
@@ -114,8 +120,51 @@ export function responseDb(
     } else {
       for (const filter of coeffs) mag *= magnitude(filter, freq, fs);
     }
+    if (loudPhon != null) mag *= 10 ** (loudnessDb(freq, loudPhon, 80) / 20);
     return 20 * Math.log10(Math.max(mag, 1e-6));
   });
+}
+
+const LOUD_HZ = [20, 25, 31.5, 40, 50, 63, 80, 100, 125, 160, 200, 250, 315, 400, 500, 630, 800, 1000, 1250, 1600, 2000, 2500, 3150, 4000, 5000, 6300, 8000, 10000, 12500];
+const LOUD_AF = [0.532, 0.506, 0.48, 0.455, 0.432, 0.409, 0.387, 0.367, 0.349, 0.33, 0.315, 0.301, 0.288, 0.276, 0.267, 0.259, 0.253, 0.25, 0.246, 0.244, 0.243, 0.243, 0.243, 0.242, 0.242, 0.245, 0.254, 0.271, 0.301];
+const LOUD_LU = [-31.6, -27.2, -23, -19.1, -15.9, -13, -10.3, -8.1, -6.2, -4.5, -3.1, -2, -1.1, -0.4, 0, 0.3, 0.5, 0, -2.7, -4.1, -1, 1.7, 2.5, 1.2, -2.1, -7.1, -11.2, -10.7, -3.1];
+const LOUD_TF = [78.5, 68.7, 59.5, 51.1, 44, 37.5, 31.5, 26.5, 22.1, 17.9, 14.4, 11.4, 8.6, 6.2, 4.4, 3, 2.2, 2.4, 3.5, 1.7, -1.3, -4.2, -6, -5.4, -1.5, 6, 12.6, 13.9, 12.3];
+
+/** ISO 226:2003 contour difference. Zero at 1 kHz. Positive is a boost. */
+export function loudnessDb(freq: number, phon: number, refPhon: number): number {
+  if (freq <= 0) return 0;
+  const db = contour(freq, phon) - contour(freq, refPhon);
+  return Math.max(-8, Math.min(12, db));
+}
+
+export function listeningPhon(volume: number, ref: number): number {
+  const fraction = Math.min(100, Math.max(0, volume)) / 100;
+  const refFrac = Math.max(0.2, Math.min(100, ref) / 100);
+  return Math.min(90, Math.max(30, (80 * fraction) / refFrac));
+}
+
+function contour(freq: number, phon: number): number {
+  const level = Math.min(90, Math.max(30, phon));
+  const first = LOUD_HZ[0] ?? 20;
+  const last = LOUD_HZ[LOUD_HZ.length - 1] ?? 12500;
+  if (freq <= first) return spl(0, level) - level;
+  if (freq >= last) return spl(LOUD_HZ.length - 1, level) - level;
+  let i = 1;
+  while (i < LOUD_HZ.length - 1 && (LOUD_HZ[i] ?? last) < freq) i++;
+  const loHz = LOUD_HZ[i - 1] ?? first;
+  const hiHz = LOUD_HZ[i] ?? last;
+  const t = (Math.log(freq) - Math.log(loHz)) / (Math.log(hiHz) - Math.log(loHz));
+  const lo = spl(i - 1, level) - level;
+  const hi = spl(i, level) - level;
+  return lo + (hi - lo) * t;
+}
+
+function spl(index: number, phon: number): number {
+  const af = LOUD_AF[index] ?? 0.25;
+  const lu = LOUD_LU[index] ?? 0;
+  const tf = LOUD_TF[index] ?? 2.4;
+  const afTerm = 4.47e-3 * (10 ** (0.025 * phon) - 1.15) + (0.4 * 10 ** ((tf + lu) / 10 - 9)) ** af;
+  return (10 / af) * Math.log10(Math.max(afTerm, 1e-12)) - lu + 94;
 }
 
 function autoChain(fs: number, auto: AutoProfile | null): { coeffs: Coeffs[]; gain: number } {

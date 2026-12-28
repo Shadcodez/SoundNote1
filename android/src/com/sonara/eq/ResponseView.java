@@ -18,8 +18,9 @@ public final class ResponseView extends View {
     private int bass;
     private int clarity;
     private boolean autoOn;
-    private float autoPreamp;
-    private float[] autoGains;
+    private AutoEq.Entry autoEntry;
+    private boolean useBands = true;
+    private float loudPhon = -1f;
 
     public ResponseView(Context context) {
         super(context);
@@ -42,19 +43,20 @@ public final class ResponseView extends View {
         invalidate();
     }
 
-    void setCurve(float[] bands, float[] centers, float q, int bass, int clarity) {
+    void setCurve(float[] bands, float[] centers, float q, int bass, int clarity, boolean useBands) {
         this.bands = bands;
         this.centers = centers;
         this.q = q;
         this.bass = bass;
         this.clarity = clarity;
+        this.useBands = useBands;
         invalidate();
     }
 
-    void setAuto(boolean on, float preamp, float[] gains) {
+    void setAuto(boolean on, AutoEq.Entry entry, float loudPhon) {
         this.autoOn = on;
-        this.autoPreamp = preamp;
-        this.autoGains = gains;
+        this.autoEntry = entry;
+        this.loudPhon = loudPhon;
         invalidate();
     }
 
@@ -87,8 +89,10 @@ public final class ResponseView extends View {
     private double responseDb(double freq) {
         float bassDb = bass * 0.1f;
         float clarityDb = clarity * Profiles.CLARITY_DB / 100f;
-        double db = Profiles.targetDb((float) freq, bands, centers, q, bassDb, clarityDb);
-        if (!autoOn || autoGains == null) return db;
-        return db + Profiles.correctionDb((float) freq, autoPreamp, autoGains);
+        float[] gains = useBands ? bands : new float[bands.length];
+        double db = Profiles.targetDb((float) freq, gains, centers, q, bassDb, clarityDb);
+        if (autoOn && autoEntry != null) db += AutoEq.addedDb((float) freq, autoEntry);
+        if (loudPhon >= 0f) db += Profiles.loudnessDb((float) freq, loudPhon, 80f);
+        return db;
     }
 }

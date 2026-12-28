@@ -101,7 +101,11 @@ public final class EqService extends Service implements EqEngine.Listener {
             stored.width,
             stored.bass,
             stored.autoOn,
-            stored.autoName
+            stored.autoName,
+            live.loudOn,
+            live.loudRef,
+            live.autoStack,
+            live.fine
         );
         next.save(this);
         engine.update(next);
@@ -133,7 +137,11 @@ public final class EqService extends Service implements EqEngine.Listener {
             live.width,
             live.bass,
             true,
-            saved
+            saved,
+            live.loudOn,
+            live.loudRef,
+            live.autoStack,
+            live.fine
         );
         next.save(this);
         engine.update(next);
@@ -188,6 +196,12 @@ public final class EqService extends Service implements EqEngine.Listener {
             else text = "Expander off";
             if (!state.bypass && state.headroom >= 0.25f) {
                 text += String.format(java.util.Locale.US, " · -%.1f dB", state.headroom);
+            }
+            Prefs prefs = Prefs.load(this);
+            if (!state.bypass && prefs.autoOn && prefs.autoName != null && !prefs.autoName.isEmpty()) {
+                String name = prefs.autoName;
+                if (name.length() > 28) name = name.substring(0, 27) + "…";
+                text += " · " + name;
             }
         }
         Notification.Builder builder = Build.VERSION.SDK_INT >= 26

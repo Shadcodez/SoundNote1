@@ -24,8 +24,8 @@ import {
   qFor,
   type Effects,
 } from "@/lib/audio/profiles";
-import { preampDb } from "@/lib/audio/response";
-import { findAuto, loadAutoEq, parseAutoText, rememberAuto, searchAuto } from "@/lib/audio/autoeq";
+import { findAuto, autoFilters, loadAutoEq, parseAutoText, rememberAuto, searchAuto } from "@/lib/audio/autoeq";
+import { listeningPhon, preampDb } from "@/lib/audio/response";
 import { useEqStore, type OutputId } from "@/lib/audio/store";
 import { LOOKS, mix, useLook, withAlpha } from "@/lib/look";
 
@@ -63,6 +63,14 @@ export function Console() {
   const autoOn = useEqStore((s) => s.autoOn);
   const autoName = useEqStore((s) => s.autoName);
   const setAuto = useEqStore((s) => s.setAuto);
+  const loudOn = useEqStore((s) => s.loudOn);
+  const loudRef = useEqStore((s) => s.loudRef);
+  const autoStack = useEqStore((s) => s.autoStack);
+  const fine = useEqStore((s) => s.fine);
+  const setLoud = useEqStore((s) => s.setLoud);
+  const setAutoStack = useEqStore((s) => s.setAutoStack);
+  const setFine = useEqStore((s) => s.setFine);
+  const [autoFilter, setAutoFilter] = useState("All");
   const [intro, setIntro] = useState(false);
   const [autoOpen, setAutoOpen] = useState(false);
   const [autoQuery, setAutoQuery] = useState("");
@@ -120,8 +128,10 @@ export function Console() {
       volume,
       bypass,
       auto: autoOn ? findAuto(autoName) : null,
+      loudPhon: loudOn ? listeningPhon(volume, loudRef) : null,
+      faders: !(autoOn && !autoStack),
     });
-  }, [bands, effects, power, volume, bypass, bandCount, autoOn, autoName, catalogReady]);
+  }, [bands, effects, power, volume, bypass, bandCount, autoOn, autoName, catalogReady, loudOn, loudRef, autoStack]);
 
   async function run(task: () => Promise<void>, next: () => void) {
     setBusy(true);
@@ -160,7 +170,9 @@ export function Console() {
   }, [look.look, look.wallpaper, look.veil, look.panel]);
 
   const correction = autoOn ? findAuto(autoName) : null;
-  const head = preampDb(bands, freqsFor(bandCount), qFor(bandCount), effects.bass, effects.clarity, 48000, effects.punch, correction);
+  const phon = loudOn ? listeningPhon(volume, loudRef) : null;
+  const faders = !(autoOn && !autoStack);
+  const head = preampDb(bands, freqsFor(bandCount), qFor(bandCount), effects.bass, effects.clarity, 48000, effects.punch, correction, phon, faders);
   const playing = source === "demo" || source === "file" || source === "mic" || source === "tone";
   const activePreset =
     BUILTIN_PRESETS.find((preset) => preset.id === presetId) ?? custom.find((preset) => preset.id === presetId);
@@ -183,7 +195,7 @@ export function Console() {
             onClick={toggleStatus}
             className="mt-1 w-full whitespace-pre-line rounded-lg border border-border bg-surface px-1.5 py-1 text-left font-mono text-[10px] leading-tight font-semibold text-fg"
           >
-            {statusOpen ? previewStatus({ power, bypass, presetId, presetName: activePreset?.name, effects, output }) : <span className="text-accent">Status</span>}
+            {statusOpen ? previewStatus({ power, bypass, presetId, presetName: activePreset?.name, effects, output, autoName: autoOn ? autoName : "" }) : <span className="text-accent">Status</span>}
           </button>
           <div className="mt-2 flex gap-1">
             {(["speaker", "wired", "bluetooth"] as OutputId[]).map((id) => (
@@ -276,7 +288,7 @@ export function Console() {
           <p className="truncate text-sm text-fg">{bypass || !power ? "Bypassed" : message}</p>
         </div>
         <div className="h-44 sm:h-56">
-          <Stage bands={bands} centers={freqsFor(bandCount)} q={qFor(bandCount)} bass={effects.bass} clarity={effects.clarity} live={playing && power && !bypass} auto={correction} />
+          <Stage bands={faders ? bands : bands.map(() => 0)} centers={freqsFor(bandCount)} q={qFor(bandCount)} bass={effects.bass} clarity={effects.clarity} live={playing && power && !bypass} auto={correction} loudPhon={phon} faders={faders} />
         </div>
       </section>
 
@@ -301,6 +313,45 @@ export function Console() {
             {autoOn ? "On" : "Off"}
           </button>
         </div>
+        <div className="mt-3 flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            aria-pressed={autoStack}
+            onClick={() => setAutoStack(!autoStack)}
+            className={`h-8 rounded-full px-3 text-xs ${autoStack ? "border border-border text-fg" : "bg-accent text-bg"}`}
+          >
+            {autoStack ? "Stack" : "Replace"}
+          </button>
+          <button
+            type="button"
+            aria-pressed={fine}
+            onClick={() => setFine(!fine)}
+            className={`h-8 rounded-full px-3 text-xs ${fine ? "bg-accent text-bg" : "border border-border text-fg"}`}
+          >
+            {fine ? "Fine on" : "Fine"}
+          </button>
+          <button
+            type="button"
+            aria-pressed={loudOn}
+            onClick={() => setLoud(!loudOn)}
+            className={`h-8 rounded-full px-3 text-xs ${loudOn ? "bg-accent text-bg" : "border border-border text-fg"}`}
+          >
+            {loudOn ? "Loudness on" : "Loudness"}
+          </button>
+        </div>
+        <label className="mt-3 block text-xs text-muted">
+          Flat at {loudRef}% volume
+          <input
+            type="range"
+            min={40}
+            max={100}
+            value={loudRef}
+            aria-label="Loudness reference"
+            onChange={(event) => setLoud(loudOn, Number(event.target.value))}
+            className="mt-1 h-8 w-full accent-accent"
+          />
+          <span className="text-xs text-muted">Quieter than that adds bass and treble. 100 leaves full volume flat.</span>
+        </label>
         {autoOpen ? (
           <div className="mt-3">
             <input
@@ -309,15 +360,41 @@ export function Console() {
               placeholder="Search headphones"
               className="h-9 w-full rounded-lg border border-border bg-bg px-3 text-sm text-fg"
             />
-            <button
-              type="button"
-              className="mt-2 h-8 rounded-full border border-border px-3 text-xs text-fg"
-              onClick={() => setImportOpen((open) => !open)}
-            >
-              Import
-            </button>
+            <div className="mt-2 flex gap-1 overflow-x-auto">
+              {autoFilters().map((name) => (
+                <button
+                  key={name}
+                  type="button"
+                  onClick={() => setAutoFilter(name)}
+                  className={`h-8 shrink-0 rounded-full px-3 text-xs ${autoFilter === name ? "bg-accent text-bg" : "border border-border text-fg"}`}
+                >
+                  {name === "oratory1990" ? "oratory" : name === "Innerfidelity" ? "InnerFi" : name}
+                </button>
+              ))}
+            </div>
+            <div className="mt-2 flex gap-2">
+              <button
+                type="button"
+                className="h-8 rounded-full border border-border px-3 text-xs text-fg"
+                onClick={() => setImportOpen((open) => !open)}
+              >
+                Import
+              </button>
+              <button
+                type="button"
+                className="h-8 rounded-full border border-border px-3 text-xs text-fg"
+                onClick={() => {
+                  void navigator.clipboard?.readText?.().then((text) => {
+                    setImportText(text);
+                    setImportOpen(true);
+                  }).catch(() => setImportOpen(true));
+                }}
+              >
+                Paste
+              </button>
+            </div>
             <ul className="mt-2 max-h-56 overflow-auto">
-              {searchAuto(autoQuery, 40).map((entry) => (
+              {searchAuto(autoQuery, 60, autoFilter).map((entry) => (
                 <li key={entry.name}>
                   <button
                     type="button"
@@ -803,10 +880,11 @@ function previewStatus(input: {
   presetName?: string;
   effects: Effects;
   output: OutputId;
+  autoName?: string;
 }) {
   const live = input.power && !input.bypass;
   const preset = !live ? "Off" : input.presetId === "custom" || !input.presetName ? "Custom" : `On · ${input.presetName}`;
-  const eq = live ? "On" : "Off";
+  const eq = !live ? "Off" : input.autoName ? `On · ${input.autoName}` : "On";
   const want =
     input.effects.clarity > 0 ||
     input.effects.bass > 0 ||
