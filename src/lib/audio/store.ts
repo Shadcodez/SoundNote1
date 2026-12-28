@@ -192,6 +192,7 @@ export const useEqStore = create<EqState>()(
       setAutoStack: (autoStack) => set({ autoStack }),
       setFine: (fine) => set({ fine }),
       applyPreset: (id) => {
+        if (get().presetId === id && id !== "flat") id = "flat";
         const preset =
           BUILTIN_PRESETS.find((item) => item.id === id) ?? get().custom.find((item) => item.id === id);
         if (!preset) return;

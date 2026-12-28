@@ -44,7 +44,7 @@ This code is offered as is. There is no warranty. The MIT License in [LICENSE](h
 
 1. Install `public/soundnote.apk` (or the APK you built). You may need to allow installs from your browser or file app.
 2. Open SoundNote and tap **On**. Leave the notification up. That keeps the mixer attached.
-3. Pick a preset, or move the bands yourself. **10** and **31** stay where you set them when you pick a preset. Speaker, a wired connection, and each Bluetooth headset remember the curve you leave on them. A headset whose name matches a packed profile loads that profile the first time it connects.
+3. Pick a preset, or move the bands yourself. The status box names that preset. **Flat** is the neutral curve: every band and effect at zero. It does not turn the mixer off, and it is not Bypass. Tap the lit preset again to return to Flat. **10** and **31** stay where you set them when you pick a preset. Speaker, a wired connection, and each Bluetooth headset remember the curve you leave on them. A headset whose name matches a packed profile loads that profile the first time it connects.
 4. **Bypass** compares the original sound. **Test tone** plays a note through the mixer. The readout under the title says what attached. **Defaulting to bands** means the phone refused the multiband mixer. **Needs developer setting** appears only while Bluetooth audio is playing offloaded.
 5. **Punch** expands the low end: the hit stays and the tail drops. **Clarity** is the high shelf, **Bass** is the low shelf. **Ambience** and **Width** are the other effects.
 6. Settings holds themes (including Winter Sunrise and Retrowave, which bring their own wallpapers), custom colors, one wallpaper, how strongly the photo shows, and how transparent the panels are.

@@ -804,6 +804,7 @@ public final class MainActivity extends Activity implements EqEngine.Listener {
     }
 
     private void applyPreset(Profiles.Preset preset) {
+        if (preset.id.equals(prefs.preset) && !"flat".equals(preset.id)) preset = Profiles.byId("flat");
         int kept = prefs.bandCount;
         float[] bands = Profiles.resample(preset.bands, Profiles.BANDS_10, Profiles.freqsFor(kept));
         prefs = prefs.derive(prefs.power, false, preset.id, kept, bands, preset.clarity, preset.ambience, preset.punch, preset.width, preset.bass);

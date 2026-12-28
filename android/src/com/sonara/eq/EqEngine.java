@@ -579,9 +579,10 @@ final class EqEngine {
     private String presetLine(Prefs prefs) {
         if (prefs == null || !prefs.power || prefs.bypass) return "Off";
         if (prefs.preset == null || "custom".equals(prefs.preset)) return "Custom";
+        if ("flat".equals(prefs.preset)) return "Flat";
         Profiles.Preset preset = Profiles.byId(prefs.preset);
         if (!preset.id.equals(prefs.preset)) return "Custom";
-        return "On · " + preset.name;
+        return preset.name;
     }
 
     private String eqLine(Prefs prefs) {

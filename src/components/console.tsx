@@ -872,7 +872,13 @@ function previewStatus(input: {
   autoName?: string;
 }) {
   const live = input.power && !input.bypass;
-  const preset = !live ? "Off" : input.presetId === "custom" || !input.presetName ? "Custom" : `On · ${input.presetName}`;
+  const preset = !live
+    ? "Off"
+    : input.presetId === "flat"
+      ? "Flat"
+      : input.presetId === "custom" || !input.presetName
+        ? "Custom"
+        : input.presetName;
   const eq = !live ? "Off" : input.autoName ? `On · ${input.autoName}` : "On";
   const want =
     input.effects.clarity > 0 ||
