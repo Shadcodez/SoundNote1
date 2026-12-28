@@ -20,6 +20,7 @@ public final class EqService extends Service implements EqEngine.Listener {
 
     private EqEngine engine;
     private TonePlayer tone;
+    private String routed = "";
 
     public static EqService get() {
         return instance;
@@ -58,14 +59,48 @@ public final class EqService extends Service implements EqEngine.Listener {
         }
         startInForeground(prefs);
         engine.open(prefs);
+        followRoute();
         return START_STICKY;
     }
 
     @Override
     public void onChanged() {
+        followRoute();
         EqEngine.State state = engine.state();
         NotificationManager manager = (NotificationManager) getSystemService(NOTIFICATION_SERVICE);
         if (manager != null) manager.notify(NOTIFICATION, buildNotification(state));
+    }
+
+    private void followRoute() {
+        if (engine == null) return;
+        String slot = Prefs.slotOf(engine.state().route);
+        if (slot.equals(routed)) return;
+        Prefs live = Prefs.load(this);
+        if (!routed.isEmpty()) {
+            Prefs.activeSlot = routed;
+            live.save(this);
+        }
+        routed = slot;
+        Prefs.activeSlot = slot;
+        Prefs stored = Prefs.readSlot(this, slot);
+        if (stored == null) {
+            live.save(this);
+            return;
+        }
+        Prefs next = new Prefs(
+            live.power,
+            live.bypass,
+            stored.preset,
+            stored.bandCount,
+            stored.bands,
+            stored.clarity,
+            stored.ambience,
+            stored.punch,
+            stored.width,
+            stored.bass
+        );
+        next.save(this);
+        engine.update(next);
     }
 
     @Override
@@ -109,7 +144,16 @@ public final class EqService extends Service implements EqEngine.Listener {
         stop.setAction(ACTION_STOP);
         PendingIntent stopPi = PendingIntent.getService(this, 1, stop, PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
         String title = state == null ? "SoundNote" : state.route;
-        String text = state == null ? "Attaching to the system mix" : state.engine + (state.bypass ? " · bypassed" : "");
+        String text = "Attaching to the system mix";
+        if (state != null) {
+            if (state.bypass) text = "Bypassed";
+            else if (state.expander) text = "Expander on";
+            else if ("Device equalizer".equals(state.engine)) text = "Device equalizer";
+            else text = "Expander off";
+            if (!state.bypass && state.headroom >= 0.25f) {
+                text += String.format(java.util.Locale.US, " · -%.1f dB", state.headroom);
+            }
+        }
         Notification.Builder builder = Build.VERSION.SDK_INT >= 26
             ? new Notification.Builder(this, CHANNEL)
             : new Notification.Builder(this);

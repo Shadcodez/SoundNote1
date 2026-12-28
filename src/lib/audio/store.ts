@@ -20,6 +20,35 @@ const memoryStorage = {
 };
 
 export type SourceKind = "idle" | "demo" | "file" | "mic" | "tone";
+export type OutputId = "speaker" | "wired" | "bluetooth";
+
+type Curve = {
+  bands: number[];
+  bandCount: BandCount;
+  effects: Effects;
+  presetId: string;
+};
+
+const initialBands = [...(BUILTIN_PRESETS[1]?.bands ?? [0, 0, 0, 0, 0, 0, 0, 0, 0, 0])];
+const initialEffects = { ...(BUILTIN_PRESETS[1]?.effects ?? ZERO_EFFECTS) };
+
+function curveFrom(bands: number[], bandCount: BandCount, effects: Effects, presetId: string): Curve {
+  return { bands: bands.slice(), bandCount, effects: { ...effects }, presetId };
+}
+
+function remember(current: EqState, patch: Partial<EqState>): Partial<EqState> {
+  const bands = patch.bands ?? current.bands;
+  const bandCount = patch.bandCount ?? current.bandCount;
+  const effects = patch.effects ?? current.effects;
+  const presetId = patch.presetId ?? current.presetId;
+  return {
+    ...patch,
+    outputs: {
+      ...current.outputs,
+      [current.output]: curveFrom(bands, bandCount, effects, presetId),
+    },
+  };
+}
 
 type EqState = {
   bands: number[];
@@ -29,6 +58,8 @@ type EqState = {
   volume: number;
   presetId: string;
   custom: Profile[];
+  output: OutputId;
+  outputs: Record<OutputId, Curve>;
   source: SourceKind;
   fileName: string;
   message: string;
@@ -37,6 +68,7 @@ type EqState = {
   setPower: (power: boolean) => void;
   setVolume: (volume: number) => void;
   setBandCount: (count: BandCount) => void;
+  setOutput: (output: OutputId) => void;
   applyPreset: (id: string) => void;
   saveCustom: (name: string) => void;
   deleteCustom: (id: string) => void;
@@ -67,24 +99,32 @@ function resolvePreset(
 export const useEqStore = create<EqState>()(
   persist(
     (set, get) => ({
-      bands: [...(BUILTIN_PRESETS[1]?.bands ?? [0, 0, 0, 0, 0, 0, 0, 0, 0, 0])],
+      bands: initialBands.slice(),
       bandCount: 10,
-      effects: { ...(BUILTIN_PRESETS[1]?.effects ?? ZERO_EFFECTS) },
+      effects: { ...initialEffects },
       power: true,
       volume: 78,
       presetId: "music",
       custom: [],
+      output: "speaker",
+      outputs: {
+        speaker: curveFrom(initialBands, 10, initialEffects, "music"),
+        wired: curveFrom(initialBands, 10, initialEffects, "music"),
+        bluetooth: curveFrom(initialBands, 10, initialEffects, "music"),
+      },
       source: "idle",
       fileName: "",
       message: "Press play to hear the Music preset on a built-in loop.",
       setBand: (index, value) => {
         const bands = get().bands.slice();
         bands[index] = clampGain(value);
-        set({ bands, presetId: resolvePreset(bands, get().effects, get().presetId, get().custom, get().bandCount) });
+        const presetId = resolvePreset(bands, get().effects, get().presetId, get().custom, get().bandCount);
+        set(remember(get(), { bands, presetId }));
       },
       setEffect: (key, value) => {
         const effects = { ...get().effects, [key]: clampEffect(value) };
-        set({ effects, presetId: resolvePreset(get().bands, effects, get().presetId, get().custom, get().bandCount) });
+        const presetId = resolvePreset(get().bands, effects, get().presetId, get().custom, get().bandCount);
+        set(remember(get(), { effects, presetId }));
       },
       setPower: (power) => set({ power }),
       setVolume: (volume) => set({ volume: Math.min(100, Math.max(0, Math.round(volume))) }),
@@ -97,7 +137,21 @@ export const useEqStore = create<EqState>()(
           current && current.id !== "custom"
             ? fitBands(current, bandCount)
             : resampleGains(freqsFor(get().bandCount), get().bands, freqsFor(bandCount));
-        set({ bandCount, bands });
+        set(remember(get(), { bandCount, bands }));
+      },
+      setOutput: (output) => {
+        if (output === get().output) return;
+        const outputs = { ...get().outputs, [get().output]: curveFrom(get().bands, get().bandCount, get().effects, get().presetId) };
+        const next = outputs[output] ?? curveFrom(get().bands, get().bandCount, get().effects, get().presetId);
+        set({
+          output,
+          outputs,
+          bands: next.bands.slice(),
+          bandCount: next.bandCount,
+          effects: { ...next.effects },
+          presetId: next.presetId,
+          message: `${output === "speaker" ? "Speaker" : output === "wired" ? "Wired" : "Bluetooth"} curve loaded.`,
+        });
       },
       applyPreset: (id) => {
         const preset =
@@ -105,13 +159,15 @@ export const useEqStore = create<EqState>()(
         if (!preset) return;
         const bandCount = get().bandCount;
         const bands = fitBands(preset, bandCount);
-        set({
-          bands,
-          bandCount,
-          effects: { ...preset.effects },
-          presetId: preset.id,
-          message: `${preset.name} is on the ${bandCount}-band mixer.`,
-        });
+        set(
+          remember(get(), {
+            bands,
+            bandCount,
+            effects: { ...preset.effects },
+            presetId: preset.id,
+            message: `${preset.name} is on the ${bandCount}-band mixer.`,
+          }),
+        );
       },
       saveCustom: (name) => {
         const trimmed = name.trim().slice(0, 28);
@@ -123,7 +179,7 @@ export const useEqStore = create<EqState>()(
           bandCount: get().bandCount,
           effects: { ...get().effects },
         };
-        set({ custom: [profile, ...get().custom].slice(0, 12), presetId: profile.id });
+        set(remember(get(), { custom: [profile, ...get().custom].slice(0, 12), presetId: profile.id }));
       },
       deleteCustom: (id) => {
         set({
@@ -133,10 +189,12 @@ export const useEqStore = create<EqState>()(
       },
       resetBands: () => {
         const bands = freqsFor(get().bandCount).map(() => 0);
-        set({
-          bands,
-          presetId: resolvePreset(bands, get().effects, "flat", get().custom, get().bandCount),
-        });
+        set(
+          remember(get(), {
+            bands,
+            presetId: resolvePreset(bands, get().effects, "flat", get().custom, get().bandCount),
+          }),
+        );
       },
       setTransport: (source, fileName, message) =>
         set({
@@ -159,6 +217,8 @@ export const useEqStore = create<EqState>()(
         volume: state.volume,
         presetId: state.presetId,
         custom: state.custom,
+        output: state.output,
+        outputs: state.outputs,
       }),
     },
   ),

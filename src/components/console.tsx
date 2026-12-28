@@ -25,15 +25,15 @@ import {
   type Effects,
 } from "@/lib/audio/profiles";
 import { preampDb } from "@/lib/audio/response";
-import { useEqStore } from "@/lib/audio/store";
+import { useEqStore, type OutputId } from "@/lib/audio/store";
 import { LOOKS, mix, useLook, withAlpha } from "@/lib/look";
 
 const EFFECTS: { key: keyof Effects; label: string; hint: string }[] = [
-  { key: "clarity", label: "Clarity", hint: "Air and consonants" },
-  { key: "ambience", label: "Ambience", hint: "Short room" },
-  { key: "punch", label: "Punch", hint: "Low-end hit, shorter tail" },
-  { key: "width", label: "Width", hint: "Stereo, center stays" },
-  { key: "bass", label: "Bass", hint: "Shelf under 80 Hz" },
+  { key: "clarity", label: "Clarity", hint: "High shelf at 8 kHz" },
+  { key: "ambience", label: "Ambience", hint: "Preview only" },
+  { key: "punch", label: "Punch", hint: "Five-band expander" },
+  { key: "width", label: "Width", hint: "Preview only" },
+  { key: "bass", label: "Bass", hint: "Shelf at 80 Hz" },
 ];
 
 export function Console() {
@@ -57,6 +57,9 @@ export function Console() {
   const deleteCustom = useEqStore((s) => s.deleteCustom);
   const resetBands = useEqStore((s) => s.resetBands);
   const setTransport = useEqStore((s) => s.setTransport);
+  const output = useEqStore((s) => s.output);
+  const setOutput = useEqStore((s) => s.setOutput);
+  const [intro, setIntro] = useState(false);
 
   const [bypass, setBypass] = useState(false);
   const [naming, setNaming] = useState(false);
@@ -72,7 +75,26 @@ export function Console() {
   const [settingsOpen, toggleSettings] = useOpen("settings", false);
 
   useEffect(() => {
-    void useEqStore.persist.rehydrate();
+    const fill = () => {
+      const state = useEqStore.getState();
+      if (state.outputs?.speaker) return;
+      const curve = {
+        bands: state.bands.slice(),
+        bandCount: state.bandCount,
+        effects: { ...state.effects },
+        presetId: state.presetId,
+      };
+      useEqStore.setState({
+        output: "speaker",
+        outputs: {
+          speaker: curve,
+          wired: { ...curve, bands: curve.bands.slice(), effects: { ...curve.effects } },
+          bluetooth: { ...curve, bands: curve.bands.slice(), effects: { ...curve.effects } },
+        },
+      });
+    };
+    void useEqStore.persist.rehydrate().then(fill);
+    if (window.localStorage.getItem("soundnote-intro") !== "1") setIntro(true);
   }, []);
 
   useEffect(() => {
@@ -132,6 +154,21 @@ export function Console() {
             <h1 className="truncate text-xl font-semibold tracking-tight">SoundNote</h1>
           </div>
           <p className="mt-1 text-sm text-muted">10 or 31 band system equalizer. Hear it here first.</p>
+          <div className="mt-2 flex gap-1">
+            {(["speaker", "wired", "bluetooth"] as OutputId[]).map((id) => (
+              <button
+                key={id}
+                type="button"
+                aria-pressed={output === id}
+                onClick={() => setOutput(id)}
+                className={`h-8 rounded-full px-3 text-xs ${
+                  output === id ? "bg-accent text-bg" : "border border-border bg-surface text-fg"
+                }`}
+              >
+                {id === "speaker" ? "Speaker" : id === "wired" ? "Wired" : "Bluetooth"}
+              </button>
+            ))}
+          </div>
         </div>
         <div className="flex w-28 shrink-0 flex-col gap-2">
           <button
@@ -175,6 +212,27 @@ export function Console() {
           </button>
         </div>
       </header>
+
+      {intro ? (
+        <section className="rounded-2xl border border-border bg-surface px-4 py-3 text-sm text-muted">
+          <p>
+            Speaker, wired, and Bluetooth each keep their own curve on the phone. Width and Ambience here are
+            preview-only. Punch uses the same five bands as the phone. Bluetooth is equalized only when the phone
+            is not sending audio straight to the headset, and the mixer stays up only if the phone does not stop it
+            to save battery.
+          </p>
+          <button
+            type="button"
+            className="mt-2 h-8 rounded-full bg-accent px-3 text-xs text-bg"
+            onClick={() => {
+              window.localStorage.setItem("soundnote-intro", "1");
+              setIntro(false);
+            }}
+          >
+            OK
+          </button>
+        </section>
+      ) : null}
 
       <section className="overflow-hidden rounded-2xl border border-border bg-surface">
         <div className="flex items-center justify-between gap-3 px-4 pt-3">

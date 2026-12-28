@@ -12,22 +12,26 @@ export type EngineSnapshot = {
   bypass: boolean;
 };
 
-function expandCurve(amount: number): Float32Array<ArrayBuffer> {
+function expandCurve(ratio: number, gateDb: number): Float32Array<ArrayBuffer> {
   const n = 1024;
   const curve = new Float32Array(new ArrayBuffer(n * 4));
-  const ratio = 1 + amount * 2.4;
-  const knee = 0.32;
+  const gate = 10 ** (gateDb / 20);
   for (let i = 0; i < n; i++) {
     const x = (i / (n - 1)) * 2 - 1;
-    const sign = Math.sign(x);
     const mag = Math.abs(x);
-    const y = mag >= knee ? mag : knee * (mag / knee) ** ratio;
-    curve[i] = sign * y;
+    const y = mag < gate ? gate * (mag / Math.max(gate, 1e-8)) ** ratio : mag;
+    curve[i] = Math.sign(x) * y;
   }
   return curve;
 }
 
-export class SonaraEngine {
+const PUNCH_BANDS = [
+  { freq: 150, ratio: 4, gate: -18, post: 1 },
+  { freq: 500, ratio: 2.2, gate: -24, post: 0.35 },
+  { freq: 1600, ratio: 1.2, gate: -36, post: 0 },
+];
+
+export class PreviewEngine {
   private ctx: AudioContext | null = null;
   private input: GainNode | null = null;
   private trim: GainNode | null = null;
@@ -40,8 +44,8 @@ export class SonaraEngine {
   private chainQ = 0;
   private bass: BiquadFilterNode | null = null;
   private clarity: BiquadFilterNode | null = null;
-  private punch: DynamicsCompressorNode | null = null;
-  private expander: WaveShaperNode | null = null;
+  private punchBands: WaveShaperNode[] = [];
+  private punchGain: GainNode[] = [];
   private makeup: GainNode | null = null;
   private side: GainNode | null = null;
   private send: GainNode | null = null;
@@ -274,18 +278,33 @@ export class SonaraEngine {
     clarity.gain.value = 0;
     bass.connect(clarity);
 
-    const expander = ctx.createWaveShaper();
-    expander.curve = expandCurve(0);
-    const punch = ctx.createDynamicsCompressor();
-    punch.threshold.value = -1;
-    punch.knee.value = 0;
-    punch.ratio.value = 12;
-    punch.attack.value = 0.001;
-    punch.release.value = 0.05;
     const makeup = ctx.createGain();
-    clarity.connect(expander);
-    expander.connect(punch);
-    punch.connect(makeup);
+    const punchBands: WaveShaperNode[] = [];
+    const punchGain: GainNode[] = [];
+    let source: AudioNode = clarity;
+    for (const stage of PUNCH_BANDS) {
+      const low = ctx.createBiquadFilter();
+      low.type = "lowpass";
+      low.frequency.value = stage.freq;
+      low.Q.value = 0.707;
+      const invert = ctx.createGain();
+      invert.gain.value = -1;
+      const shaper = ctx.createWaveShaper();
+      shaper.curve = expandCurve(1, -90);
+      const post = ctx.createGain();
+      const rest = ctx.createGain();
+      source.connect(low);
+      low.connect(shaper);
+      shaper.connect(post);
+      post.connect(makeup);
+      source.connect(rest);
+      low.connect(invert);
+      invert.connect(rest);
+      source = rest;
+      punchBands.push(shaper);
+      punchGain.push(post);
+    }
+    source.connect(makeup);
 
     const splitter = ctx.createChannelSplitter(2);
     const merger = ctx.createChannelMerger(2);
@@ -377,8 +396,8 @@ export class SonaraEngine {
     this.bands = filters;
     this.bass = bass;
     this.clarity = clarity;
-    this.punch = punch;
-    this.expander = expander;
+    this.punchBands = punchBands;
+    this.punchGain = punchGain;
     this.makeup = makeup;
     this.side = side;
     this.send = send;
@@ -388,7 +407,7 @@ export class SonaraEngine {
 
   private push(snapshot: EngineSnapshot) {
     const ctx = this.ctx;
-    if (!ctx || !this.master || !this.dry || !this.wet || !this.trim || !this.bass || !this.clarity || !this.punch || !this.expander || !this.makeup || !this.side || !this.send || !this.feedbackL || !this.feedbackR) {
+    if (!ctx || !this.master || !this.dry || !this.wet || !this.trim || !this.bass || !this.clarity || this.punchBands.length === 0 || !this.makeup || !this.side || !this.send || !this.feedbackL || !this.feedbackR) {
       return;
     }
     const now = ctx.currentTime;
@@ -414,11 +433,14 @@ export class SonaraEngine {
     this.trim.gain.setTargetAtTime(10 ** (-cut / 20), now, tau);
 
     const punch = snapshot.effects.punch / 100;
-    this.expander.curve = expandCurve(punch);
-    this.punch.threshold.setTargetAtTime(-1, now, tau);
-    this.punch.ratio.setTargetAtTime(12, now, tau);
-    this.punch.attack.setTargetAtTime(0.001, now, tau);
-    this.makeup.gain.setTargetAtTime(1, now, tau);
+    PUNCH_BANDS.forEach((stage, index) => {
+      const ratio = 1 + (stage.ratio - 1) * punch;
+      const gate = -90 + (stage.gate + 90) * punch;
+      const shaper = this.punchBands[index];
+      const post = this.punchGain[index];
+      if (shaper) shaper.curve = expandCurve(ratio, gate);
+      post?.gain.setTargetAtTime(10 ** ((stage.post * punch) / 20), now, tau);
+    });
 
     this.side.gain.setTargetAtTime(1 + (snapshot.effects.width / 100) * 1.35, now, tau);
 
@@ -474,9 +496,9 @@ export class SonaraEngine {
   }
 }
 
-let engine: SonaraEngine | null = null;
+let engine: PreviewEngine | null = null;
 
-export function getEngine(): SonaraEngine {
-  if (!engine) engine = new SonaraEngine();
+export function getEngine(): PreviewEngine {
+  if (!engine) engine = new PreviewEngine();
   return engine;
 }

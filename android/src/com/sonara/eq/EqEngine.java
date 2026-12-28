@@ -20,7 +20,7 @@ import java.util.ArrayList;
 import java.util.List;
 
 /**
- * Inserts Sonara on Android's output mix (session 0), which is the path speaker,
+ * Inserts SoundNote on Android's output mix (session 0), which is the path speaker,
  * wired, and non-offloaded Bluetooth audio all share.
  */
 final class EqEngine {
@@ -33,13 +33,14 @@ final class EqEngine {
         boolean hasControl;
         boolean offload;
         boolean bypass;
+        boolean expander;
+        float headroom;
         String route = "Speaker";
         String engine = "Starting";
         String detail = "";
     }
 
     private static final int SESSION = 0;
-    private static final float[] PRE_HZ = {60, 120, 250, 500, 1000, 2000, 4000, 8000, 12000, 16000};
     private static final float[] MBC_HZ = {150, 500, 1600, 5000, 12000};
     /** Downward expansion. Lows open up; highs stay at 1 so they are not gated. */
     private static final float[] MBC_EXPAND = {4.0f, 2.2f, 1.2f, 1f, 1f};
@@ -598,6 +599,8 @@ final class EqEngine {
     }
 
     private void publish() {
+        state.expander = dynamics != null && mbcActive;
+        state.headroom = preampDb;
         if (state.offload && state.route.startsWith("Bluetooth") && !state.bypass) {
             state.detail = "Bluetooth hardware offload is active, so this phone is skipping software EQ. In Developer options, enable Disable Bluetooth A2DP hardware offload, then reconnect the headset.";
         }

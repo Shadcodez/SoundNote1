@@ -30,32 +30,19 @@ final class Prefs {
         this.bass = bass;
     }
 
+    static String activeSlot = "speaker";
+
+    static String slotOf(String route) {
+        if (route != null && route.startsWith("Bluetooth")) return "bluetooth";
+        if (route != null && (route.startsWith("Wired") || route.startsWith("USB"))) return "wired";
+        return "speaker";
+    }
+
     static Prefs load(Context context) {
         SharedPreferences p = context.getSharedPreferences(NAME, Context.MODE_PRIVATE);
         Profiles.Preset music = Profiles.byId(p.getString("preset", "music"));
         int bandCount = p.getInt("bandCount", 10) >= 31 ? 31 : 10;
-        float[] grid = Profiles.freqsFor(bandCount);
-        float[] bands = new float[grid.length];
-        String raw = p.getString("bands", null);
-        if (raw == null) {
-            bands = Profiles.resample(music.bands, Profiles.BANDS_10, grid);
-        } else {
-            String[] parts = raw.split(",");
-            float[] stored = new float[parts.length];
-            for (int i = 0; i < parts.length; i++) {
-                try {
-                    stored[i] = Float.parseFloat(parts[i]);
-                } catch (NumberFormatException ignored) {
-                    stored[i] = 0f;
-                }
-            }
-            float[] storedHz = Profiles.freqsFor(stored.length >= 31 ? 31 : 10);
-            if (stored.length == grid.length) {
-                for (int i = 0; i < grid.length; i++) bands[i] = stored[i];
-            } else {
-                bands = Profiles.resample(stored, storedHz, grid);
-            }
-        }
+        float[] bands = parseBands(p.getString("bands", null), bandCount, music);
         return new Prefs(
             p.getBoolean("power", false),
             p.getBoolean("bypass", false),
@@ -71,23 +58,78 @@ final class Prefs {
     }
 
     void save(Context context) {
-        StringBuilder bandsText = new StringBuilder();
-        for (int i = 0; i < bands.length; i++) {
-            if (i > 0) bandsText.append(',');
-            bandsText.append(bands[i]);
-        }
         context.getSharedPreferences(NAME, Context.MODE_PRIVATE)
             .edit()
             .putBoolean("power", power)
             .putBoolean("bypass", bypass)
             .putString("preset", preset)
             .putInt("bandCount", bandCount)
-            .putString("bands", bandsText.toString())
+            .putString("bands", bandsText(bands))
             .putInt("clarity", clarity)
             .putInt("ambience", ambience)
             .putInt("punch", punch)
             .putInt("width", width)
             .putInt("bass", bass)
+            .putBoolean("has." + activeSlot, true)
+            .putString(activeSlot + ".preset", preset)
+            .putInt(activeSlot + ".bandCount", bandCount)
+            .putString(activeSlot + ".bands", bandsText(bands))
+            .putInt(activeSlot + ".clarity", clarity)
+            .putInt(activeSlot + ".ambience", ambience)
+            .putInt(activeSlot + ".punch", punch)
+            .putInt(activeSlot + ".width", width)
+            .putInt(activeSlot + ".bass", bass)
             .apply();
+    }
+
+    /** The curve last used on this output, or null if that output has never been saved. */
+    static Prefs readSlot(Context context, String slot) {
+        SharedPreferences p = context.getSharedPreferences(NAME, Context.MODE_PRIVATE);
+        if (!p.getBoolean("has." + slot, false)) return null;
+        Profiles.Preset music = Profiles.byId(p.getString(slot + ".preset", "music"));
+        int bandCount = p.getInt(slot + ".bandCount", 10) >= 31 ? 31 : 10;
+        float[] bands = parseBands(p.getString(slot + ".bands", null), bandCount, music);
+        return new Prefs(
+            p.getBoolean("power", false),
+            p.getBoolean("bypass", false),
+            p.getString(slot + ".preset", "music"),
+            bandCount,
+            bands,
+            p.getInt(slot + ".clarity", music.clarity),
+            p.getInt(slot + ".ambience", music.ambience),
+            p.getInt(slot + ".punch", music.punch),
+            p.getInt(slot + ".width", music.width),
+            p.getInt(slot + ".bass", music.bass)
+        );
+    }
+
+    private static String bandsText(float[] bands) {
+        StringBuilder bandsText = new StringBuilder();
+        for (int i = 0; i < bands.length; i++) {
+            if (i > 0) bandsText.append(',');
+            bandsText.append(bands[i]);
+        }
+        return bandsText.toString();
+    }
+
+    private static float[] parseBands(String raw, int bandCount, Profiles.Preset fallback) {
+        float[] grid = Profiles.freqsFor(bandCount);
+        float[] bands = new float[grid.length];
+        if (raw == null) return Profiles.resample(fallback.bands, Profiles.BANDS_10, grid);
+        String[] parts = raw.split(",");
+        float[] stored = new float[parts.length];
+        for (int i = 0; i < parts.length; i++) {
+            try {
+                stored[i] = Float.parseFloat(parts[i]);
+            } catch (NumberFormatException ignored) {
+                stored[i] = 0f;
+            }
+        }
+        float[] storedHz = Profiles.freqsFor(stored.length >= 31 ? 31 : 10);
+        if (stored.length == grid.length) {
+            for (int i = 0; i < grid.length; i++) bands[i] = stored[i];
+            return bands;
+        }
+        return Profiles.resample(stored, storedHz, grid);
     }
 }

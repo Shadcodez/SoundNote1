@@ -38,6 +38,7 @@ public final class MainActivity extends Activity implements EqEngine.Listener {
     private int EDGE = 0xFF2E333B;
 
     private Prefs prefs;
+    private String seenSlot = "";
     private Appearance appearance;
     private ResponseView responseView;
     private TextView routeView;
@@ -173,6 +174,7 @@ public final class MainActivity extends Activity implements EqEngine.Listener {
 
         setContentView(scroll);
         paint();
+        maybeIntro();
     }
 
     @Override
@@ -180,7 +182,10 @@ public final class MainActivity extends Activity implements EqEngine.Listener {
         super.onResume();
         prefs = Prefs.load(this);
         EqService service = EqService.get();
-        if (service != null && service.engine() != null) service.engine().addListener(this);
+        if (service != null && service.engine() != null) {
+            service.engine().addListener(this);
+            seenSlot = Prefs.slotOf(service.engine().state().route);
+        }
         paint();
     }
 
@@ -193,7 +198,41 @@ public final class MainActivity extends Activity implements EqEngine.Listener {
 
     @Override
     public void onChanged() {
-        runOnUiThread(this::paintStatus);
+        runOnUiThread(() -> {
+            EqService service = EqService.get();
+            String slot = service == null || service.engine() == null
+                ? seenSlot
+                : Prefs.slotOf(service.engine().state().route);
+            if (!slot.equals(seenSlot)) {
+                seenSlot = slot;
+                Prefs next = Prefs.load(this);
+                boolean rebuild = next.bandCount != prefs.bandCount;
+                prefs = next;
+                if (rebuild) recreate();
+                else paint();
+            } else {
+                paintStatus();
+            }
+        });
+    }
+
+    private void maybeIntro() {
+        android.content.SharedPreferences memory = getSharedPreferences("sonara", MODE_PRIVATE);
+        if (memory.getBoolean("intro", false)) return;
+        new AlertDialog.Builder(this)
+            .setTitle("One note")
+            .setMessage("Speaker, wired, and Bluetooth each keep their own curve. Bluetooth is equalized only when the phone is not sending audio straight to the headset. If a headset ignores the EQ, turn on Developer options, then Disable Bluetooth A2DP hardware offload, and reconnect. Exempt SoundNote from battery optimization so the phone does not stop the mixer.")
+            .setPositiveButton("OK", (dialog, which) -> memory.edit().putBoolean("intro", true).apply())
+            .setNeutralButton("Battery", (dialog, which) -> {
+                memory.edit().putBoolean("intro", true).apply();
+                try {
+                    startActivity(new Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS));
+                } catch (RuntimeException ignored) {
+                    startActivity(new Intent(Settings.ACTION_SETTINGS));
+                }
+            })
+            .setCancelable(false)
+            .show();
     }
 
     @Override
@@ -670,6 +709,7 @@ public final class MainActivity extends Activity implements EqEngine.Listener {
         bandReadout[index] = value;
         bar.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
             @Override public void onProgressChanged(SeekBar seekBar, int progress, boolean fromUser) {
+                value.setText(db(progress / 2f - 12f));
                 if (fromUser) commitBands();
             }
             @Override public void onStartTrackingTouch(SeekBar seekBar) {}

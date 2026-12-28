@@ -1,4 +1,4 @@
-import { useRef } from "react";
+import { useRef, useState } from "react";
 import { formatDb } from "@/lib/audio/profiles";
 
 const MIN = -12;
@@ -18,6 +18,7 @@ export function Fader({
   onChange: (value: number) => void;
 }) {
   const track = useRef<HTMLDivElement>(null);
+  const [dragging, setDragging] = useState(false);
 
   function fromClientY(clientY: number) {
     const el = track.current;
@@ -47,11 +48,14 @@ export function Fader({
         className="relative h-40 w-full touch-none rounded-full outline-none focus-visible:ring-2 focus-visible:ring-accent sm:h-52"
         onPointerDown={(event) => {
           event.currentTarget.setPointerCapture(event.pointerId);
+          setDragging(true);
           fromClientY(event.clientY);
         }}
         onPointerMove={(event) => {
           if (event.currentTarget.hasPointerCapture(event.pointerId)) fromClientY(event.clientY);
         }}
+        onPointerUp={() => setDragging(false)}
+        onPointerCancel={() => setDragging(false)}
         onDoubleClick={() => onChange(0)}
         onKeyDown={(event) => {
           if (event.key === "ArrowUp" || event.key === "ArrowRight") {
@@ -75,6 +79,14 @@ export function Fader({
           className="absolute left-1/2 size-4 -translate-x-1/2 -translate-y-1/2 rounded-full border border-accent bg-fg shadow-sm"
           style={{ top: `${top}%` }}
         />
+        {dragging ? (
+          <span
+            className="pointer-events-none absolute left-1/2 -translate-x-1/2 rounded-full bg-accent px-1.5 py-0.5 font-mono text-[10px] text-bg"
+            style={{ top: `calc(${top}% - 22px)` }}
+          >
+            {formatDb(value)}
+          </span>
+        ) : null}
       </div>
       <span className={`font-mono text-xs tabular-nums ${value === 0 ? "text-muted" : "text-accent"}`}>
         {formatDb(value)}

@@ -30,11 +30,11 @@ If `DynamicsProcessing` is missing or refused, SoundNote uses `Equalizer` on ses
 
 The page runs the same peaking filters and the same two shelves as biquads. The curve on screen is the curve the phone samples, before the slices flatten it. Headroom is the peak of that curve on 128 log-spaced points from 20 Hz to 20 kHz, including Clarity. The Web Audio shelf control is left at Q 1, which matches the RBJ shelf at Q 0.707.
 
-Punch in the browser is a waveshaper that expands levels below 0.32 full scale, ratio 1 to 3.4, then a compressor at −1 dB, ratio 12, attack 1 ms, release 50 ms. Width is a mid/side gain, side multiplied by up to 2.35. Ambience is two delays, 29 ms and 43 ms, cross-fed through a 4.2 kHz low-pass, feedback up to 0.38 and send up to 0.42. A compressor after that sits at −1.8 dB, knee 1 dB, ratio 18, attack 2 ms, release 80 ms. This page only processes its own audio context.
+Punch in the browser is the same five-band downward expander: bands at 150 Hz, 500 Hz, and 1.6 kHz, with the same ratios, gates, and post-gain, scaled by the slider. The two bands above 1.6 kHz stay at unity. Width and Ambience in the browser are preview-only. Width is a mid/side gain, side multiplied by up to 2.35. Ambience is two delays, 29 ms and 43 ms, cross-fed through a 4.2 kHz low-pass, feedback up to 0.38 and send up to 0.42. A compressor after that sits at −1.8 dB, knee 1 dB, ratio 18, attack 2 ms, release 80 ms. This page only processes its own audio context.
 
 ### Controls
 
-Band count stays at 10 or 31 when a preset is chosen. A preset stores the 10-band shape; 31 bands are filled by log-frequency interpolation, in 0.5 dB steps, clamped to ±12 dB. Presets, the equalizer, effects, and the Bluetooth note collapse to one line. Themes are Studio, Paper, Ink, Neon, Brass, Mint, and Retrowave, or colors set by hand. One wallpaper is stored in the app. Two sliders set how much of that image shows, and how opaque the panels are.
+Band count stays at 10 or 31 when a preset is chosen. A preset stores the 10-band shape; 31 bands are filled by log-frequency interpolation, in 0.5 dB steps, clamped to ±12 dB. Speaker, wired, and Bluetooth each keep their own curve. USB follows the wired curve. Presets, the equalizer, effects, and the Bluetooth note collapse to one line. Themes are Studio, Paper, Ink, Neon, Brass, Mint, and Retrowave, or colors set by hand. One wallpaper is stored in the app. Two sliders set how much of that image shows, and how opaque the panels are.
 
 ## Offered as is
 
@@ -44,14 +44,14 @@ This code is offered as is. There is no warranty. The MIT License in [LICENSE](h
 
 1. Install `public/soundnote.apk` (or the APK you built). You may need to allow installs from your browser or file app.
 2. Open SoundNote and tap **On**. Leave the notification up. That keeps the mixer attached.
-3. Pick a preset, or move the bands yourself. **10** and **31** stay where you set them when you pick a preset.
+3. Pick a preset, or move the bands yourself. **10** and **31** stay where you set them when you pick a preset. Speaker, a wired connection, and Bluetooth each remember the curve you leave on them.
 4. **Bypass** compares the original sound. **Test tone** plays a note through the mixer.
 5. **Punch** expands the low end: the hit stays and the tail drops. **Clarity** is the high shelf, **Bass** is the low shelf. **Ambience** and **Width** are the other effects.
 6. Settings holds themes (including Mint, Neon, Brass, and Retrowave), custom colors, one wallpaper, how strongly the photo shows, and how transparent the panels are.
 
 If a Bluetooth headset ignores the EQ, turn on Developer options → **Disable Bluetooth A2DP hardware offload**, then reconnect the headset. Also exempt SoundNote from battery optimization so the phone does not kill the mixer.
 
-The status line shows the band count. It adds **expander** when the multiband stage is running, and the headroom when that cut is at least 0.25 dB. A coarser grid shows its slice count. **Device equalizer** means the dynamics effect was refused. If only the expander was refused, the detail line says so.
+The notification shows the output, whether the expander is on, and the headroom when that cut is at least 0.25 dB. The status line in the app shows the band count. It adds **expander** when the multiband stage is running, and the headroom when that cut is at least 0.25 dB. A coarser grid shows its slice count. **Device equalizer** means the dynamics effect was refused. If only the expander was refused, the detail line says so.
 
 ## Use the browser preview
 
