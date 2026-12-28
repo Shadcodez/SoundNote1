@@ -55,6 +55,9 @@ fi
   --ks "$KS" \
   --ks-pass pass:soundnote \
   --key-pass pass:soundnote \
+  --v1-signing-enabled true \
+  --v2-signing-enabled true \
+  --v3-signing-enabled true \
   --out "$ROOT/public/soundnote.apk" \
   "$OUT/aligned.apk"
 
