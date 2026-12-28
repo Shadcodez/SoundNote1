@@ -24,6 +24,7 @@ import {
   qFor,
   type Effects,
 } from "@/lib/audio/profiles";
+import { preampDb } from "@/lib/audio/response";
 import { useEqStore } from "@/lib/audio/store";
 import { LOOKS, mix, useLook, withAlpha } from "@/lib/look";
 
@@ -177,7 +178,14 @@ export function Console() {
 
       <section className="overflow-hidden rounded-2xl border border-border bg-surface">
         <div className="flex items-center justify-between gap-3 px-4 pt-3">
-          <p className="text-xs tracking-wide text-muted uppercase">Response</p>
+          <div>
+            <p className="text-xs tracking-wide text-muted uppercase">Response</p>
+            {!bypass && power && preampDb(bands, freqsFor(bandCount), qFor(bandCount), effects.bass) >= 0.25 ? (
+              <p className="text-[11px] text-muted">
+                Headroom {formatDb(-preampDb(bands, freqsFor(bandCount), qFor(bandCount), effects.bass))} dB
+              </p>
+            ) : null}
+          </div>
           <p className="truncate text-sm text-fg">{bypass || !power ? "Bypassed" : message}</p>
         </div>
         <div className="h-44 sm:h-56">

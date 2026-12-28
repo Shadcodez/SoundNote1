@@ -98,6 +98,51 @@ final class Profiles {
         return src[i - 1] * (1f - t) + src[i] * t;
     }
 
+    /** Upper edge of each band. The effect applies a flat gain from the previous edge up to this one. */
+    static float[] edges(float[] centers) {
+        float[] out = new float[centers.length];
+        for (int i = 0; i < centers.length - 1; i++) {
+            out[i] = (float) Math.sqrt(centers[i] * centers[i + 1]);
+        }
+        if (centers.length > 0) out[centers.length - 1] = 48000f;
+        return out;
+    }
+
+    /** Lowshelf at 80 Hz, matching the browser preview. gainDb is the shelf amount. */
+    static float lowshelfDb(float freq, float gainDb) {
+        if (Math.abs(gainDb) < 0.05f || freq <= 0f) return 0f;
+        double fs = 48000.0;
+        double a = Math.pow(10.0, gainDb / 40.0);
+        double w0 = 2.0 * Math.PI * 80.0 / fs;
+        double cos = Math.cos(w0);
+        double sin = Math.sin(w0);
+        double alpha = sin / (2.0 * 0.707);
+        double two = 2.0 * Math.sqrt(a) * alpha;
+        double b0 = a * (a + 1 - (a - 1) * cos + two);
+        double b1 = 2 * a * (a - 1 - (a + 1) * cos);
+        double b2 = a * (a + 1 - (a - 1) * cos - two);
+        double a0 = a + 1 + (a - 1) * cos + two;
+        double a1 = -2 * (a - 1 + (a + 1) * cos);
+        double a2 = a + 1 + (a - 1) * cos - two;
+        double w = 2.0 * Math.PI * freq / fs;
+        double z1r = Math.cos(w);
+        double z1i = -Math.sin(w);
+        double z2r = Math.cos(2 * w);
+        double z2i = -Math.sin(2 * w);
+        double nb0 = b0 / a0;
+        double nb1 = b1 / a0;
+        double nb2 = b2 / a0;
+        double na1 = a1 / a0;
+        double na2 = a2 / a0;
+        double numR = nb0 + nb1 * z1r + nb2 * z2r;
+        double numI = nb1 * z1i + nb2 * z2i;
+        double denR = 1 + na1 * z1r + na2 * z2r;
+        double denI = na1 * z1i + na2 * z2i;
+        double den = Math.sqrt(denR * denR + denI * denI);
+        double mag = Math.sqrt(numR * numR + numI * numI) / (den == 0 ? 1 : den);
+        return (float) (20.0 * Math.log10(Math.max(mag, 1e-6)));
+    }
+
     private static float snap(float value) {
         float clamped = Math.max(-12f, Math.min(12f, value));
         return Math.round(clamped * 2f) / 2f;

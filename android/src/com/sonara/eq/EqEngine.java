@@ -40,7 +40,8 @@ final class EqEngine {
 
     private static final int SESSION = 0;
     private static final float[] PRE_HZ = {60, 120, 250, 500, 1000, 2000, 4000, 8000, 12000, 16000};
-    private static final float[] POST_HZ = {2500, 5000, 9000, 14000};
+    private static final float[] POST_HZ = {2500, 5000, 9000, 48000};
+    private static final float[] POST_GAIN = {0f, 1.5f, 3f, 2f};
     private static final float[] MBC_HZ = {150, 500, 1600, 5000, 12000};
     /** Downward expansion. Lows open up; highs stay at 1 so they are not gated. */
     private static final float[] MBC_EXPAND = {4.0f, 2.2f, 1.2f, 1f, 1f};
@@ -66,6 +67,7 @@ final class EqEngine {
     private int boundCount = -1;
     private float[] activeHz = Profiles.BANDS_10;
     private boolean mbcActive;
+    private float preampDb;
 
     private final AudioDeviceCallback devices = new AudioDeviceCallback() {
         @Override
@@ -170,18 +172,37 @@ final class EqEngine {
 
     private boolean writeDynamics(DynamicsProcessing effect, Prefs prefs, float[] gains) {
         try {
+            float[] edges = Profiles.edges(activeHz);
+            float bassDb = prefs.bass * 0.1f;
+            float[] pre = new float[activeHz.length];
             for (int i = 0; i < activeHz.length; i++) {
-                float gain = clamp(i < gains.length ? gains[i] : 0f, -12f, 12f);
-                if (i == 0) gain = clamp(gain + prefs.bass * 0.06f, -12f, 12f);
-                effect.setPreEqBandAllChannelsTo(i, new DynamicsProcessing.EqBand(true, activeHz[i], gain));
+                float gain = i < gains.length ? gains[i] : 0f;
+                gain += Profiles.lowshelfDb(activeHz[i], bassDb);
+                pre[i] = clamp(gain, -24f, 24f);
             }
             float clarity = prefs.clarity / 100f;
-            float[] postGain = {clarity * 1.0f, clarity * 2.0f, clarity * 3.2f, clarity * 2.2f};
-            for (int i = 0; i < POST_HZ.length; i++) {
-                effect.setPostEqBandAllChannelsTo(i, new DynamicsProcessing.EqBand(true, POST_HZ[i], postGain[i]));
+            float[] post = new float[POST_HZ.length];
+            for (int i = 0; i < POST_HZ.length; i++) post[i] = clarity * POST_GAIN[i];
+            float peak = 0f;
+            for (int i = 0; i < pre.length; i++) {
+                float lo = i == 0 ? 0f : edges[i - 1];
+                float hi = edges[i];
+                for (int j = 0; j < POST_HZ.length; j++) {
+                    float plo = j == 0 ? 0f : POST_HZ[j - 1];
+                    float phi = POST_HZ[j];
+                    if (hi <= plo || lo >= phi) continue;
+                    peak = Math.max(peak, pre[i] + post[j]);
+                }
             }
+            preampDb = Math.max(0f, peak);
+            for (int i = 0; i < edges.length; i++) {
+                effect.setPreEqBandAllChannelsTo(i, new DynamicsProcessing.EqBand(true, edges[i], pre[i]));
+            }
+            for (int i = 0; i < POST_HZ.length; i++) {
+                effect.setPostEqBandAllChannelsTo(i, new DynamicsProcessing.EqBand(true, POST_HZ[i], post[i]));
+            }
+            effect.setInputGainAllChannelsTo(-preampDb);
             float punch = prefs.punch / 100f;
-            effect.setInputGainAllChannelsTo(0f);
             if (mbcActive) writeMbc(effect, punch);
             effect.setLimiterAllChannelsTo(new DynamicsProcessing.Limiter(
                 true, true, 0, 0.001f, 0.05f, 20f, -0.8f, 0f
@@ -200,7 +221,7 @@ final class EqEngine {
             float restore = (i == 0 ? 1.0f : i == 1 ? 0.35f : 0f) * punch;
             effect.setMbcBandAllChannelsTo(i, new DynamicsProcessing.MbcBand(
                 true,
-                MBC_HZ[i],
+                MBC_HZ[i] == 12000f ? 48000f : MBC_HZ[i],
                 MBC_ATTACK[i],
                 MBC_RELEASE[i],
                 1f,
@@ -218,27 +239,20 @@ final class EqEngine {
         try {
             short bands = eq.getNumberOfBands();
             short[] range = eq.getBandLevelRange();
-            float[] sum = new float[bands];
-            float[] weight = new float[bands];
-            for (int i = 0; i < prefs.bands.length; i++) {
-                int target = (int) (Profiles.freqsFor(prefs.bandCount)[i] * 1000);
-                int best = 0;
-                int bestDist = Integer.MAX_VALUE;
-                for (short b = 0; b < bands; b++) {
-                    int dist = Math.abs(eq.getCenterFreq(b) - target);
-                    if (dist < bestDist) {
-                        bestDist = dist;
-                        best = b;
-                    }
-                }
-                sum[best] += prefs.bands[i];
-                weight[best] += 1f;
-            }
+            float[] centers = new float[bands];
+            for (short b = 0; b < bands; b++) centers[b] = eq.getCenterFreq(b) / 1000f;
+            float[] userHz = Profiles.freqsFor(prefs.bandCount);
+            float[] gains = Profiles.resample(prefs.bands, userHz, centers);
+            float bassDb = prefs.bass * 0.1f;
+            float peak = 0f;
             for (short b = 0; b < bands; b++) {
-                float db = weight[b] == 0 ? 0 : sum[b] / weight[b];
-                if (b == bands - 1) db += prefs.clarity * 0.04f;
-                if (b == 0) db += prefs.bass * 0.05f;
-                int mb = Math.round(db * 100f);
+                gains[b] += Profiles.lowshelfDb(centers[b], bassDb);
+                gains[b] += clarityAt(centers[b], prefs.clarity);
+                peak = Math.max(peak, gains[b]);
+            }
+            preampDb = Math.max(0f, peak);
+            for (short b = 0; b < bands; b++) {
+                int mb = Math.round((gains[b] - preampDb) * 100f);
                 if (mb < range[0]) mb = range[0];
                 if (mb > range[1]) mb = range[1];
                 eq.setBandLevel(b, (short) mb);
@@ -250,14 +264,17 @@ final class EqEngine {
         }
     }
 
+    private static float clarityAt(float freq, int clarity) {
+        float amount = clarity / 100f;
+        if (freq < 2500f) return 0f;
+        if (freq < 5000f) return 1.5f * amount;
+        if (freq < 9000f) return 3f * amount;
+        return 2f * amount;
+    }
+
     private void writeSupport(Prefs prefs) {
         try {
-            if (bassBoost != null) {
-                if (bassBoost.getStrengthSupported()) {
-                    bassBoost.setStrength((short) Math.max(0, Math.min(1000, prefs.bass * 10)));
-                }
-                bassBoost.setEnabled(prefs.bass > 0);
-            }
+            if (bassBoost != null) bassBoost.setEnabled(false);
             if (virtualizer != null) {
                 if (virtualizer.getStrengthSupported()) {
                     virtualizer.setStrength((short) Math.max(0, Math.min(1000, prefs.width * 10)));
@@ -351,6 +368,7 @@ final class EqEngine {
     private String mixerLabel(Prefs prefs) {
         String label = activeHz.length + "-band mixer";
         if (mbcActive) label += " · expander";
+        if (preampDb >= 0.25f) label += String.format(java.util.Locale.US, " · -%.1f dB", preampDb);
         if (prefs.bandCount == 31 && activeHz.length < 31) label += " · phone limit";
         return label;
     }
@@ -377,7 +395,7 @@ final class EqEngine {
                             true,
                             POST_HZ.length,
                             true
-                        ).setPreferredFrameDuration(8f).build();
+                        ).setPreferredFrameDuration(16f).build();
                         DynamicsProcessing effect = new DynamicsProcessing(0, SESSION, config);
                         activeHz = hz;
                         mbcActive = useMbc;
@@ -406,27 +424,19 @@ final class EqEngine {
             Equalizer eq = new Equalizer(0, SESSION);
             short bands = eq.getNumberOfBands();
             short[] range = eq.getBandLevelRange();
-            float[] sum = new float[bands];
-            float[] weight = new float[bands];
-            for (int i = 0; i < prefs.bands.length; i++) {
-                int target = (int) (Profiles.freqsFor(prefs.bandCount)[i] * 1000);
-                int best = 0;
-                int bestDist = Integer.MAX_VALUE;
-                for (short b = 0; b < bands; b++) {
-                    int dist = Math.abs(eq.getCenterFreq(b) - target);
-                    if (dist < bestDist) {
-                        bestDist = dist;
-                        best = b;
-                    }
-                }
-                sum[best] += prefs.bands[i];
-                weight[best] += 1f;
-            }
+            float[] centers = new float[bands];
+            for (short b = 0; b < bands; b++) centers[b] = eq.getCenterFreq(b) / 1000f;
+            float[] gains = Profiles.resample(prefs.bands, Profiles.freqsFor(prefs.bandCount), centers);
+            float bassDb = prefs.bass * 0.1f;
+            float peak = 0f;
             for (short b = 0; b < bands; b++) {
-                float db = weight[b] == 0 ? 0 : sum[b] / weight[b];
-                if (b == bands - 1) db += prefs.clarity * 0.04f;
-                if (b == 0) db += prefs.bass * 0.05f;
-                int mb = Math.round(db * 100f);
+                gains[b] += Profiles.lowshelfDb(centers[b], bassDb);
+                gains[b] += clarityAt(centers[b], prefs.clarity);
+                peak = Math.max(peak, gains[b]);
+            }
+            preampDb = Math.max(0f, peak);
+            for (short b = 0; b < bands; b++) {
+                int mb = Math.round((gains[b] - preampDb) * 100f);
                 if (mb < range[0]) mb = range[0];
                 if (mb > range[1]) mb = range[1];
                 eq.setBandLevel(b, (short) mb);
@@ -444,7 +454,7 @@ final class EqEngine {
             if (boost.getStrengthSupported()) {
                 boost.setStrength((short) Math.max(0, Math.min(1000, prefs.bass * 10)));
             }
-            boost.setEnabled(prefs.bass > 0);
+            boost.setEnabled(false);
             bassBoost = boost;
         } catch (RuntimeException ignored) {
             bassBoost = null;

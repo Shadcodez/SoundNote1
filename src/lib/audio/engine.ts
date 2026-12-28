@@ -1,5 +1,6 @@
 import { renderDemoLoop } from "@/lib/audio/demo";
 import { BANDS, type Effects } from "@/lib/audio/profiles";
+import { preampDb } from "@/lib/audio/response";
 
 export type EngineSnapshot = {
   bands: number[];
@@ -41,6 +42,7 @@ function exciterCurve(): Float32Array<ArrayBuffer> {
 export class SonaraEngine {
   private ctx: AudioContext | null = null;
   private input: GainNode | null = null;
+  private trim: GainNode | null = null;
   private dry: GainNode | null = null;
   private wet: GainNode | null = null;
   private master: GainNode | null = null;
@@ -244,6 +246,9 @@ export class SonaraEngine {
     input.channelCountMode = "explicit";
     input.channelInterpretation = "speakers";
 
+    const trim = ctx.createGain();
+    trim.gain.value = 1;
+
     const dry = ctx.createGain();
     const wet = ctx.createGain();
     const master = ctx.createGain();
@@ -265,7 +270,8 @@ export class SonaraEngine {
       prev.connect(next);
       return next;
     });
-    input.connect(filters[0]!);
+    input.connect(trim);
+    trim.connect(filters[0]!);
 
     const bass = ctx.createBiquadFilter();
     bass.type = "lowshelf";
@@ -385,6 +391,7 @@ export class SonaraEngine {
     analyser.connect(ctx.destination);
 
     this.input = input;
+    this.trim = trim;
     this.dry = dry;
     this.wet = wet;
     this.master = master;
@@ -403,7 +410,7 @@ export class SonaraEngine {
 
   private push(snapshot: EngineSnapshot) {
     const ctx = this.ctx;
-    if (!ctx || !this.master || !this.dry || !this.wet || !this.bass || !this.exciter || !this.punch || !this.expander || !this.makeup || !this.side || !this.send || !this.feedbackL || !this.feedbackR) {
+    if (!ctx || !this.master || !this.dry || !this.wet || !this.trim || !this.bass || !this.exciter || !this.punch || !this.expander || !this.makeup || !this.side || !this.send || !this.feedbackL || !this.feedbackR) {
       return;
     }
     const now = ctx.currentTime;
@@ -417,6 +424,8 @@ export class SonaraEngine {
     }
     const bassDb = (snapshot.effects.bass / 100) * 10;
     this.bass.gain.setTargetAtTime(bassDb, now, tau);
+    const cut = preampDb(snapshot.bands, snapshot.freqs, snapshot.q, snapshot.effects.bass, ctx.sampleRate);
+    this.trim.gain.setTargetAtTime(10 ** (-cut / 20), now, tau);
     this.exciter.gain.setTargetAtTime((snapshot.effects.clarity / 100) * 0.42, now, tau);
 
     const punch = snapshot.effects.punch / 100;
@@ -441,7 +450,7 @@ export class SonaraEngine {
   }
 
   private ensureChain(freqs: number[], q: number) {
-    if (!this.ctx || !this.input || !this.bass || freqs.length === 0) return;
+    if (!this.ctx || !this.trim || !this.bass || freqs.length === 0) return;
     const same =
       this.chainQ === q &&
       this.chainFreqs.length === freqs.length &&
@@ -449,7 +458,7 @@ export class SonaraEngine {
     if (same) return;
     if (this.bands[0]) {
       try {
-        this.input.disconnect(this.bands[0]);
+        this.trim.disconnect(this.bands[0]);
       } catch {
         /* not wired */
       }
@@ -472,7 +481,7 @@ export class SonaraEngine {
       prev.connect(next);
       return next;
     });
-    this.input.connect(filters[0]!);
+    this.trim.connect(filters[0]!);
     filters[filters.length - 1]!.connect(this.bass);
     this.bands = filters;
     this.chainFreqs = freqs.slice();

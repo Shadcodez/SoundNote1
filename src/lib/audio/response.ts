@@ -45,7 +45,22 @@ function magnitude(c: Coeffs, freq: number, fs: number): number {
   return Math.sqrt(numR * numR + numI * numI) / den;
 }
 
-/** Combined EQ + bass shelf, in dB, at each frequency. */
+/** How far the level must drop so the loudest point of the curve stays at 0 dB. */
+export function preampDb(
+  bands: number[],
+  centers: number[],
+  q: number,
+  bass: number,
+  fs = 48000,
+): number {
+  const n = 128;
+  const freqs = Array.from({ length: n }, (_, i) => 20 * (20000 / 20) ** (i / (n - 1)));
+  let peak = 0;
+  for (const db of responseDb(freqs, bands, centers, q, bass, fs)) {
+    if (db > peak) peak = db;
+  }
+  return peak;
+}
 export function responseDb(
   freqs: number[],
   bands: number[],
