@@ -72,10 +72,6 @@ export function searchAuto(query: string, limit = 40, filter = "All"): AutoProfi
   return hits.slice(0, limit).map((hit) => hit.entry);
 }
 
-export function autoFilters(): string[] {
-  return ["All", "Harman", "Diffuse", "oratory1990", "crinacle", "Rtings", "Innerfidelity"];
-}
-
 function rankOf(lower: string, needle: string): number {
   if (!needle) return 3;
   if (lower.startsWith(needle)) return 0;

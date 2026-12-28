@@ -24,7 +24,7 @@ import {
   qFor,
   type Effects,
 } from "@/lib/audio/profiles";
-import { findAuto, autoFilters, loadAutoEq, parseAutoText, rememberAuto, searchAuto } from "@/lib/audio/autoeq";
+import { findAuto, loadAutoEq, parseAutoText, rememberAuto, searchAuto } from "@/lib/audio/autoeq";
 import { listeningPhon, preampDb } from "@/lib/audio/response";
 import { useEqStore, type OutputId } from "@/lib/audio/store";
 import { LOOKS, mix, useLook, withAlpha } from "@/lib/look";
@@ -70,7 +70,6 @@ export function Console() {
   const setLoud = useEqStore((s) => s.setLoud);
   const setAutoStack = useEqStore((s) => s.setAutoStack);
   const setFine = useEqStore((s) => s.setFine);
-  const [autoFilter, setAutoFilter] = useState("All");
   const [intro, setIntro] = useState(false);
   const [autoOpen, setAutoOpen] = useState(false);
   const [autoQuery, setAutoQuery] = useState("");
@@ -360,18 +359,6 @@ export function Console() {
               placeholder="Search headphones"
               className="h-9 w-full rounded-lg border border-border bg-bg px-3 text-sm text-fg"
             />
-            <div className="mt-2 flex gap-1 overflow-x-auto">
-              {autoFilters().map((name) => (
-                <button
-                  key={name}
-                  type="button"
-                  onClick={() => setAutoFilter(name)}
-                  className={`h-8 shrink-0 rounded-full px-3 text-xs ${autoFilter === name ? "bg-accent text-bg" : "border border-border text-fg"}`}
-                >
-                  {name === "oratory1990" ? "oratory" : name === "Innerfidelity" ? "InnerFi" : name}
-                </button>
-              ))}
-            </div>
             <div className="mt-2 flex gap-2">
               <button
                 type="button"
@@ -394,7 +381,7 @@ export function Console() {
               </button>
             </div>
             <ul className="mt-2 max-h-56 overflow-auto">
-              {searchAuto(autoQuery, 60, autoFilter).map((entry) => (
+              {searchAuto(autoQuery, 60).map((entry) => (
                 <li key={entry.name}>
                   <button
                     type="button"

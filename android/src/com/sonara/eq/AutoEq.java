@@ -129,10 +129,6 @@ final class AutoEq {
         return names;
     }
 
-    static String[] filters() {
-        return new String[] {"All", "Harman", "Diffuse", "oratory1990", "crinacle", "Rtings", "Innerfidelity"};
-    }
-
     /** EqualizerAPO ParametricEQ or GraphicEQ text. Null if nothing usable was found. */
     static Entry parse(String name, String text) {
         if (text == null) return null;

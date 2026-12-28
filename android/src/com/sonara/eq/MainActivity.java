@@ -25,7 +25,6 @@ import android.widget.ArrayAdapter;
 import android.widget.Button;
 import android.widget.CompoundButton;
 import android.widget.EditText;
-import android.widget.HorizontalScrollView;
 import android.widget.LinearLayout;
 import android.widget.ListView;
 import android.widget.ScrollView;
@@ -72,7 +71,6 @@ public final class MainActivity extends Activity implements EqEngine.Listener {
     private TextView loudLabel;
     private Button stackButton;
     private Button fineButton;
-    private String autoFilter = "All";
     private final SeekBar[] effectBars = new SeekBar[5];
     private final java.util.ArrayList<Button> presetButtons = new java.util.ArrayList<>();
     private boolean painting;
@@ -473,40 +471,16 @@ public final class MainActivity extends Activity implements EqEngine.Listener {
         list.setAdapter(adapter);
         Runnable refill = () -> {
             adapter.clear();
-            adapter.addAll(AutoEq.search(input.getText().toString(), autoFilter, 60));
+            adapter.addAll(AutoEq.search(input.getText().toString(), 60));
         };
         input.addTextChangedListener(new TextWatcher() {
             @Override public void beforeTextChanged(CharSequence s, int start, int count, int after) {}
             @Override public void onTextChanged(CharSequence s, int start, int before, int count) {}
             @Override public void afterTextChanged(Editable s) { refill.run(); }
         });
-        HorizontalScrollView scroller = new HorizontalScrollView(this);
-        scroller.setHorizontalScrollBarEnabled(false);
-        LinearLayout chips = row();
-        for (String name : AutoEq.filters()) {
-            Button chip = button(shortFilter(name));
-            chip.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11);
-            chip.setPadding(dp(8), 0, dp(8), 0);
-            chip.setMinHeight(dp(36));
-            stylePrimary(chip, name.equals(autoFilter));
-            LinearLayout.LayoutParams chipLp = new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.WRAP_CONTENT, dp(36));
-            chipLp.rightMargin = dp(6);
-            chip.setOnClickListener(v -> {
-                autoFilter = name;
-                for (int i = 0; i < chips.getChildCount(); i++) {
-                    View child = chips.getChildAt(i);
-                    if (child instanceof Button) stylePrimary((Button) child, child == v);
-                }
-                refill.run();
-            });
-            chips.addView(chip, chipLp);
-        }
-        scroller.addView(chips);
         LinearLayout box = column(8);
         box.setPadding(dp(16), dp(8), dp(16), 0);
         box.addView(input);
-        box.addView(scroller);
         box.addView(list, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(280)));
         LinearLayout actions = row();
         Button importButton = button("Import");
@@ -584,12 +558,6 @@ public final class MainActivity extends Activity implements EqEngine.Listener {
         if (text == null) return "";
         String value = text.toString();
         return value.length() > 200000 ? value.substring(0, 200000) : value;
-    }
-
-    private static String shortFilter(String name) {
-        if ("oratory1990".equals(name)) return "oratory";
-        if ("Innerfidelity".equals(name)) return "InnerFi";
-        return name;
     }
 
     private void rememberAuto() {
