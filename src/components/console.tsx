@@ -687,7 +687,7 @@ export function Console() {
               type="button"
               aria-pressed={look.look.name === swatch.name && look.look.accent === swatch.accent}
               onClick={() => look.choose(swatch)}
-              className={`flex h-11 items-center gap-2 rounded-xl border px-2 text-sm ${
+              className={`flex min-h-11 items-center gap-2 rounded-xl border px-2 py-1 text-left text-sm ${
                 look.look.name === swatch.name && look.look.bg === swatch.bg
                   ? "border-accent"
                   : "border-border"

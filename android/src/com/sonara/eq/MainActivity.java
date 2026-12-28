@@ -690,17 +690,25 @@ public final class MainActivity extends Activity implements EqEngine.Listener {
                 grid.addView(row);
             }
             Button chip = button(look.name);
-            chip.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
+            chip.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
+            chip.setMaxLines(2);
+            chip.setSingleLine(false);
+            chip.setGravity(Gravity.CENTER);
             chip.setPadding(dp(6), 0, dp(6), 0);
             stylePrimary(chip, !appearance.custom && look.name.equals(appearance.theme));
             chip.setOnClickListener(v -> {
                 appearance.theme = look.name;
                 appearance.custom = false;
+                Appearance.applyThemeWall(this, look.name);
+                if ("Winter Sunrise".equals(look.name) || "Retrowave".equals(look.name)) {
+                    appearance.veil = 68;
+                    appearance.panels = 40;
+                }
                 appearance.save(this);
                 recreate();
             });
             LinearLayout.LayoutParams lp = weight();
-            lp.height = dp(44);
+            lp.height = dp(52);
             if (i % 3 != 0) lp.leftMargin = dp(8);
             row.addView(chip, lp);
         }
@@ -721,7 +729,7 @@ public final class MainActivity extends Activity implements EqEngine.Listener {
         if (Appearance.wallpaperFile(this).exists()) {
             Button clear = button("Remove wallpaper");
             clear.setOnClickListener(v -> {
-                Appearance.wallpaperFile(this).delete();
+                Appearance.clearWall(this);
                 recreate();
             });
             body.addView(clear);
@@ -918,6 +926,7 @@ public final class MainActivity extends Activity implements EqEngine.Listener {
             }
             if (scaled != bitmap) scaled.recycle();
             bitmap.recycle();
+            Appearance.markUserWall(this);
             recreate();
         } catch (Exception ignored) {
             if (detailView != null) detailView.setText("Could not save that wallpaper.");

@@ -35,13 +35,17 @@ javac -encoding UTF-8 -source 11 -target 11 -classpath "$PLATFORM" -d "$OUT/clas
   $(find "$OUT/classes" -name '*.class')
 
 cp "$OUT/unsigned.apk" "$OUT/withdex.apk"
-python3 - "$OUT/dex/classes.dex" "$OUT/withdex.apk" "$ROOT/public/autoeq.bin" <<'PY'
+python3 - "$OUT/dex/classes.dex" "$OUT/withdex.apk" "$ROOT/public/autoeq.bin" "$ROOT/public/wall-winter.jpg" "$ROOT/public/wall-retro.jpg" <<'PY'
 import os, sys, zipfile
-dex, apk, blob = sys.argv[1], sys.argv[2], sys.argv[3]
+dex, apk, blob, winter, retro = sys.argv[1:]
 with zipfile.ZipFile(apk, "a", compression=zipfile.ZIP_STORED) as z:
     z.write(dex, "classes.dex")
     if os.path.exists(blob):
         z.write(blob, "assets/autoeq.bin", compress_type=zipfile.ZIP_DEFLATED)
+    if os.path.exists(winter):
+        z.write(winter, "assets/wall-winter.jpg")
+    if os.path.exists(retro):
+        z.write(retro, "assets/wall-retro.jpg")
 PY
 
 "$BT/zipalign" -f -p 4 "$OUT/withdex.apk" "$OUT/aligned.apk"

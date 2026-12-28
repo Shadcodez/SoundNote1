@@ -18,11 +18,13 @@ export const LOOKS: Look[] = [
   { name: "Brass", bg: "#f4ead8", surface: "#fff8ee", fg: "#2a1c12", accent: "#7c5424", edge: "#b08d57" },
   { name: "Mint", bg: "#313338", surface: "#3f4248", fg: "#f2f3f5", accent: "#3ddec8" },
   { name: "Retrowave", bg: "#0c0618", surface: "#1a0d2e", fg: "#f7e9ff", accent: "#ff4ecd", edge: "#3de0ff" },
+  { name: "Winter Sunrise", bg: "#12161c", surface: "#1e242c", fg: "#f6f1ea", accent: "#e99258", edge: "#d7b08a" },
 ];
 
 const LOOK_KEY = "soundnote-look";
 const VEIL_KEY = "soundnote-veil";
 const PANEL_KEY = "soundnote-panel";
+const WALL_KIND = "soundnote-wall-kind";
 
 export function mix(a: string, b: string, t: number): string {
   const pa = parseHex(a);
@@ -174,21 +176,51 @@ export function useLook() {
   function choose(next: Look) {
     setLook(next);
     saveLook(next);
+    const bundled = next.name === "Winter Sunrise" ? "/wall-winter.jpg" : next.name === "Retrowave" ? "/wall-retro.jpg" : "";
+    const kind = localStorage.getItem(WALL_KIND) ?? "";
+    if (bundled) {
+      setVeil(68);
+      saveVeil(68);
+      setPanel(40);
+      savePanel(40);
+      void fetch(bundled)
+        .then((response) => response.blob())
+        .then(async (blob) => {
+          await writeWallpaper(blob);
+          localStorage.setItem(WALL_KIND, next.name === "Winter Sunrise" ? "winter" : "retro");
+          setWallpaper((prev) => {
+            if (prev?.startsWith("blob:")) URL.revokeObjectURL(prev);
+            return URL.createObjectURL(blob);
+          });
+        })
+        .catch(() => {});
+      return;
+    }
+    if (kind === "winter" || kind === "retro") {
+      localStorage.setItem(WALL_KIND, "");
+      void writeWallpaper(null);
+      setWallpaper((prev) => {
+        if (prev?.startsWith("blob:")) URL.revokeObjectURL(prev);
+        return null;
+      });
+    }
   }
 
   async function pickWallpaper(file: File) {
     const blob = await compressImage(file);
     await writeWallpaper(blob);
+    localStorage.setItem(WALL_KIND, "user");
     setWallpaper((prev) => {
-      if (prev) URL.revokeObjectURL(prev);
+      if (prev?.startsWith("blob:")) URL.revokeObjectURL(prev);
       return URL.createObjectURL(blob);
     });
   }
 
   async function clearWallpaper() {
     await writeWallpaper(null);
+    localStorage.setItem(WALL_KIND, "");
     setWallpaper((prev) => {
-      if (prev) URL.revokeObjectURL(prev);
+      if (prev?.startsWith("blob:")) URL.revokeObjectURL(prev);
       return null;
     });
   }

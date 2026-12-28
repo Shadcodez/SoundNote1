@@ -10,6 +10,9 @@ import android.graphics.drawable.ColorDrawable;
 import android.graphics.drawable.Drawable;
 
 import java.io.File;
+import java.io.FileOutputStream;
+import java.io.IOException;
+import java.io.InputStream;
 
 final class Appearance {
     static final class Look {
@@ -38,6 +41,7 @@ final class Appearance {
         new Look("Brass", 0xFFF4EAD8, 0xFFFFF8EE, 0xFF2A1C12, 0xFF7C5424, 0xFFB08D57),
         new Look("Mint", 0xFF313338, 0xFF3F4248, 0xFFF2F3F5, 0xFF3DDEC8, 0),
         new Look("Retrowave", 0xFF0C0618, 0xFF1A0D2E, 0xFFF7E9FF, 0xFFFF4ECD, 0xFF3DE0FF),
+        new Look("Winter Sunrise", 0xFF12161C, 0xFF1E242C, 0xFFF6F1EA, 0xFFE99258, 0xFFD7B08A),
     };
 
     String theme = "Studio";
@@ -110,6 +114,40 @@ final class Appearance {
 
     static File wallpaperFile(Context context) {
         return new File(context.getFilesDir(), "wallpaper.jpg");
+    }
+
+    static void applyThemeWall(Context context, String theme) {
+        SharedPreferences prefs = context.getSharedPreferences("sonara-ui", Context.MODE_PRIVATE);
+        String source = prefs.getString("wallSource", "");
+        String next = "Winter Sunrise".equals(theme) ? "winter" : "Retrowave".equals(theme) ? "retro" : "";
+        if (next.isEmpty()) {
+            if ("winter".equals(source) || "retro".equals(source)) {
+                wallpaperFile(context).delete();
+                prefs.edit().putString("wallSource", "").apply();
+            }
+            return;
+        }
+        String asset = "winter".equals(next) ? "wall-winter.jpg" : "wall-retro.jpg";
+        try (InputStream in = context.getAssets().open(asset);
+             FileOutputStream out = new FileOutputStream(wallpaperFile(context))) {
+            byte[] buf = new byte[8192];
+            int n;
+            while ((n = in.read(buf)) >= 0) {
+                if (n > 0) out.write(buf, 0, n);
+            }
+        } catch (IOException ignored) {
+            return;
+        }
+        prefs.edit().putString("wallSource", next).apply();
+    }
+
+    static void markUserWall(Context context) {
+        context.getSharedPreferences("sonara-ui", Context.MODE_PRIVATE).edit().putString("wallSource", "user").apply();
+    }
+
+    static void clearWall(Context context) {
+        wallpaperFile(context).delete();
+        context.getSharedPreferences("sonara-ui", Context.MODE_PRIVATE).edit().putString("wallSource", "").apply();
     }
 
     static Drawable background(Context context, int bg, int veil) {
