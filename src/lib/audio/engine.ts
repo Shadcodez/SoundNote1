@@ -429,6 +429,7 @@ export class PreviewEngine {
       snapshot.effects.bass,
       snapshot.effects.clarity,
       ctx.sampleRate,
+      snapshot.effects.punch,
     );
     this.trim.gain.setTargetAtTime(10 ** (-cut / 20), now, tau);
 

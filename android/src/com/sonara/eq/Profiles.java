@@ -115,19 +115,6 @@ final class Profiles {
         return edges;
     }
 
-    /** One sample point inside each slice. */
-    static float[] sliceCenters(float[] edges) {
-        float[] centers = new float[edges.length];
-        float prev = 20f;
-        for (int i = 0; i < edges.length; i++) {
-            float top = Math.min(edges[i], 20000f);
-            if (top < prev) top = prev;
-            centers[i] = (float) Math.sqrt(prev * top);
-            prev = Math.max(edges[i], prev);
-        }
-        return centers;
-    }
-
     /** Peaking bands plus the bass shelf and the clarity shelf, in dB at 48 kHz. */
     static float targetDb(float freq, float[] gains, float[] centers, float q, float bassDb, float clarityDb) {
         if (freq <= 0f) return 0f;

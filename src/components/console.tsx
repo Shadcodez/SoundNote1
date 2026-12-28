@@ -246,9 +246,9 @@ export function Console() {
         <div className="flex items-center justify-between gap-3 px-4 pt-3">
           <div>
             <p className="text-xs tracking-wide text-muted uppercase">Response</p>
-            {!bypass && power && preampDb(bands, freqsFor(bandCount), qFor(bandCount), effects.bass, effects.clarity) >= 0.25 ? (
+            {!bypass && power && preampDb(bands, freqsFor(bandCount), qFor(bandCount), effects.bass, effects.clarity, 48000, effects.punch) >= 0.25 ? (
               <p className="text-[11px] text-muted">
-                Headroom {formatDb(-preampDb(bands, freqsFor(bandCount), qFor(bandCount), effects.bass, effects.clarity))} dB
+                Headroom {formatDb(-preampDb(bands, freqsFor(bandCount), qFor(bandCount), effects.bass, effects.clarity, 48000, effects.punch))} dB
               </p>
             ) : null}
           </div>

@@ -172,8 +172,8 @@ final class EqEngine {
     private boolean writeDynamics(DynamicsProcessing effect, Prefs prefs, int slices) {
         try {
             float[] edges = Profiles.sliceEdges(slices);
-            float[] samples = Profiles.sliceCenters(edges);
-            float[] pre = curveAt(prefs, samples);
+            measure(prefs);
+            float[] pre = sliceAverages(prefs, edges);
             for (int i = 0; i < edges.length; i++) {
                 effect.setPreEqBandAllChannelsTo(i, new DynamicsProcessing.EqBand(true, edges[i], clamp(pre[i], -24f, 24f)));
             }
@@ -191,19 +191,44 @@ final class EqEngine {
         }
     }
 
-    private float[] curveAt(Prefs prefs, float[] at) {
+    private void measure(Prefs prefs) {
+        int n = 128;
+        float peak = 0f;
+        for (int i = 0; i < n; i++) {
+            double freq = 20.0 * Math.pow(1000.0, i / (double) (n - 1));
+            float db = levelAt(prefs, (float) freq);
+            if (db > peak) peak = db;
+        }
+        if (mbcActive) peak += prefs.punch / 100f;
+        preampDb = Math.max(0f, peak);
+    }
+
+    private float[] sliceAverages(Prefs prefs, float[] edges) {
+        float[] out = new float[edges.length];
+        float prev = 20f;
+        for (int i = 0; i < edges.length; i++) {
+            float top = Math.min(edges[i], 20000f);
+            if (top <= prev) {
+                out[i] = levelAt(prefs, Math.max(prev, 20f));
+            } else {
+                int n = 8;
+                double sum = 0;
+                for (int k = 0; k < n; k++) {
+                    double freq = prev * Math.pow(top / (double) prev, (k + 0.5) / (double) n);
+                    sum += levelAt(prefs, (float) freq);
+                }
+                out[i] = (float) (sum / n);
+            }
+            prev = Math.max(edges[i], prev);
+        }
+        return out;
+    }
+
+    private float levelAt(Prefs prefs, float freq) {
         float q = prefs.bandCount >= 31 ? 4.32f : 1.4f;
         float bassDb = prefs.bass * 0.1f;
         float clarityDb = prefs.clarity * Profiles.CLARITY_DB / 100f;
-        float[] userHz = Profiles.freqsFor(prefs.bandCount);
-        float[] out = new float[at.length];
-        float peak = 0f;
-        for (int i = 0; i < at.length; i++) {
-            out[i] = Profiles.targetDb(at[i], prefs.bands, userHz, q, bassDb, clarityDb);
-            if (out[i] > peak) peak = out[i];
-        }
-        preampDb = Math.max(0f, peak);
-        return out;
+        return Profiles.targetDb(freq, prefs.bands, Profiles.freqsFor(prefs.bandCount), q, bassDb, clarityDb);
     }
 
     private void writeMbc(DynamicsProcessing effect, float punch) {
@@ -231,20 +256,35 @@ final class EqEngine {
         try {
             short bands = eq.getNumberOfBands();
             short[] range = eq.getBandLevelRange();
-            float[] centers = new float[bands];
-            for (short b = 0; b < bands; b++) centers[b] = eq.getCenterFreq(b) / 1000f;
-            float[] gains = curveAt(prefs, centers);
-            for (short b = 0; b < bands; b++) {
-                int mb = Math.round((gains[b] - preampDb) * 100f);
-                if (mb < range[0]) mb = range[0];
-                if (mb > range[1]) mb = range[1];
-                eq.setBandLevel(b, (short) mb);
-            }
-            eq.setEnabled(true);
+            writeClassicBands(eq, prefs, bands, range);
         } catch (RuntimeException ignored) {
             release(equalizer);
             equalizer = null;
         }
+    }
+
+    private void writeClassicBands(Equalizer eq, Prefs prefs, short bands, short[] range) {
+        measure(prefs);
+        float lo = range[0] / 100f;
+        float hi = range[1] / 100f;
+        float[] shifted = new float[bands];
+        float max = 0f;
+        float min = 0f;
+        for (short b = 0; b < bands; b++) {
+            shifted[b] = levelAt(prefs, eq.getCenterFreq(b) / 1000f) - preampDb;
+            if (shifted[b] > max) max = shifted[b];
+            if (shifted[b] < min) min = shifted[b];
+        }
+        float scale = 1f;
+        if (max > hi && max > 0.0001f) scale = Math.min(scale, hi / max);
+        if (min < lo && min < -0.0001f) scale = Math.min(scale, lo / min);
+        for (short b = 0; b < bands; b++) {
+            int mb = Math.round(shifted[b] * scale * 100f);
+            if (mb < range[0]) mb = range[0];
+            if (mb > range[1]) mb = range[1];
+            eq.setBandLevel(b, (short) mb);
+        }
+        eq.setEnabled(true);
     }
 
     private void writeSupport(Prefs prefs) {
@@ -397,16 +437,7 @@ final class EqEngine {
             Equalizer eq = new Equalizer(0, SESSION);
             short bands = eq.getNumberOfBands();
             short[] range = eq.getBandLevelRange();
-            float[] centers = new float[bands];
-            for (short b = 0; b < bands; b++) centers[b] = eq.getCenterFreq(b) / 1000f;
-            float[] gains = curveAt(prefs, centers);
-            for (short b = 0; b < bands; b++) {
-                int mb = Math.round((gains[b] - preampDb) * 100f);
-                if (mb < range[0]) mb = range[0];
-                if (mb > range[1]) mb = range[1];
-                eq.setBandLevel(b, (short) mb);
-            }
-            eq.setEnabled(true);
+            writeClassicBands(eq, prefs, bands, range);
             equalizer = eq;
             sliceCount = 0;
         } catch (RuntimeException ignored) {

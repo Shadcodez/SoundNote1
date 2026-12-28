@@ -12,9 +12,9 @@ This project is not affiliated with FXSound or any other equalizer.
 
 SoundNote attaches an `AudioEffect` at priority 0 to audio session 0, the output mix. The effect is `DynamicsProcessing`, built with `VARIANT_FAVOR_FREQUENCY_RESOLUTION` and a preferred frame duration of 16 ms. Setup tries two channels, then one. It tries the expander on, then off. It asks for 32 pre-EQ slices, then 24, 16, and 8.
 
-The faders are peaking filters: Q 1.4 on 10 bands, Q 4.32 on 31. Bass is an RBJ low shelf at 80 Hz, Q 0.707, from 0 to 10 dB. Clarity is an RBJ high shelf at 8 kHz, Q 0.707, from 0 to 4 dB. The phone samples that curve at 48 kHz and sets each slice to the level at the slice center. Slice edges are spaced evenly in log frequency from 20 Hz to 20 kHz, and the last edge is 48 kHz. Inside a slice the gain is flat. `BassBoost` stays off, so the shelf is the only low-end boost.
+The faders are peaking filters: Q 1.4 on 10 bands, Q 4.32 on 31. Bass is an RBJ low shelf at 80 Hz, Q 0.707, from 0 to 10 dB. Clarity is an RBJ high shelf at 8 kHz, Q 0.707, from 0 to 4 dB. The phone samples that curve at 48 kHz. Each slice is the average of eight points spaced evenly in log frequency from its bottom edge to its top, stopping at 20 kHz. Slice edges are spaced evenly in log frequency from 20 Hz to 20 kHz, and the last edge is 48 kHz. Inside a slice the gain is flat. `BassBoost` stays off, so the shelf is the only low-end boost.
 
-Headroom is the highest slice, when that slice is above 0 dB. It is applied with `setInputGainAllChannelsTo`. The faders stay where they were set. One post-EQ band, cutoff 48 kHz, stays at 0 dB.
+Headroom is the highest of 128 points from 20 Hz to 20 kHz. When the expander is running, the Punch post-gain is added: 1 dB at full Punch, scaled by the slider. It is applied with `setInputGainAllChannelsTo`. The faders stay where they were set. One post-EQ band, cutoff 48 kHz, stays at 0 dB.
 
 Punch is a five-band downward expander. Cutoffs are 150 Hz, 500 Hz, 1.6 kHz, 5 kHz, and 48 kHz. At full setting the expansion ratios are 4.0, 2.2, 1.2, 1, and 1, with gates at −18, −24, −36, −90, and −90 dB. Attack is 3, 4, 8, 10, and 10 ms. Release is 55, 70, 90, 100, and 100 ms. The first two bands also get +1 dB and +0.35 dB after expansion. Lower settings scale the ratios, gates, and post-gain toward unity.
 
@@ -24,11 +24,11 @@ Width is `Virtualizer`, strength `width × 10` on a scale of 0–1000, if the de
 
 ### Phone, fallback
 
-If `DynamicsProcessing` is missing or refused, SoundNote uses `Equalizer` on session 0. Each of that effect's bands is set to the same filter curve, read at the band's own center. Headroom is subtracted from every band, then the result is clamped to the device's millibel range. Punch on this path is `LoudnessEnhancer`, `punch × 8` mB, capped at 800 mB. The status line says the phone is on its built-in bands.
+If `DynamicsProcessing` is missing or refused, SoundNote uses `Equalizer` on session 0. Each of that effect's bands is set to the same filter curve, read at the band's own center. Headroom is subtracted from every band. If the result still falls outside the device's millibel range, the whole curve is scaled down until it fits. Punch on this path is `LoudnessEnhancer`, `punch × 8` mB, capped at 800 mB. The status line says the phone is on its built-in bands.
 
 ### Browser preview
 
-The page runs the same peaking filters and the same two shelves as biquads. The curve on screen is the curve the phone samples, before the slices flatten it. Headroom is the peak of that curve on 128 log-spaced points from 20 Hz to 20 kHz, including Clarity. The Web Audio shelf control is left at Q 1, which matches the RBJ shelf at Q 0.707.
+The page runs the same peaking filters and the same two shelves as biquads. The curve on screen is the continuous curve, before the phone averages it into slices. Headroom is the peak of that curve on 128 log-spaced points from 20 Hz to 20 kHz, including Clarity, plus 1 dB at full Punch. The Web Audio shelf control is left at Q 1, which matches the RBJ shelf at Q 0.707.
 
 Punch in the browser is the same five-band downward expander: bands at 150 Hz, 500 Hz, and 1.6 kHz, with the same ratios, gates, and post-gain, scaled by the slider. The two bands above 1.6 kHz stay at unity. Width and Ambience in the browser are preview-only. Width is a mid/side gain, side multiplied by up to 2.35. Ambience is two delays, 29 ms and 43 ms, cross-fed through a 4.2 kHz low-pass, feedback up to 0.38 and send up to 0.42. A compressor after that sits at −1.8 dB, knee 1 dB, ratio 18, attack 2 ms, release 80 ms. This page only processes its own audio context.
 

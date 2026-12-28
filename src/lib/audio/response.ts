@@ -72,6 +72,7 @@ export function preampDb(
   bass: number,
   clarity = 0,
   fs = 48000,
+  punch = 0,
 ): number {
   const n = 128;
   const freqs = Array.from({ length: n }, (_, i) => 20 * (20000 / 20) ** (i / (n - 1)));
@@ -79,7 +80,8 @@ export function preampDb(
   for (const db of responseDb(freqs, bands, centers, q, bass, clarity, fs)) {
     if (db > peak) peak = db;
   }
-  return peak;
+  const post = Math.max(0, Math.min(100, punch)) / 100;
+  return peak + post;
 }
 
 export function responseDb(
