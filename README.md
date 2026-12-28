@@ -6,6 +6,22 @@ There is also a browser page with the same controls. That page previews the soun
 
 This project is not affiliated with any other equalizer.
 
+## Features
+
+- Graphic EQ with 10 or 31 bands. A preset does not change the band count already selected.
+- The 10-band set is octaves from 32 Hz to 16 kHz. The 31-band set is 1/3 octave from 20 Hz to 20 kHz. Bands run ±12 dB in 0.5 dB steps.
+- Presets: Flat, Music, Cinema, Game, Voice, Night, Low End, Focus, Rock, Metal, Screamo, 70s, 80s, 90s, K-Pop, Hip-Hop, R&B, Country, Instrumental, Jazz, Classical, Electronic, Acoustic, Latin, Podcast, Warmth, and Treble Boost. Your own presets can be saved.
+- Punch expands the low end. The hit stays, and the tail under it drops. It does not compress the hit.
+- Clarity adds level above 2.5 kHz. Bass is a shelf at 80 Hz. Ambience is reverb when the phone provides it. Width uses the system virtualizer.
+- Headroom lowers the level by the largest boost, including bass and clarity, so the curve does not clip. The faders still show the boost you set.
+- A limiter follows the expander.
+- Bypass, and a test tone through the mixer.
+- Presets, the equalizer, effects, and Bluetooth can be collapsed. The closed row shows the current setting.
+- Themes: Studio, Paper, Ink, Neon, Brass, Mint, and Retrowave. Colors can be set by hand. One wallpaper is kept in the app, with separate controls for the photo and for how transparent the panels are.
+- On the phone, SoundNote processes the output mix. Speaker and wired headphones are covered. Bluetooth is covered unless the phone sends the audio straight to the headset.
+- If the phone rejects the dynamics effect, SoundNote uses the built-in equalizer and the status line says so.
+- The page in a browser is the same console. It previews the sound. It does not equalize other programs.
+
 ## Offered as is
 
 This code is offered as is. There is no warranty. The MIT License in [LICENSE](https://github.com/Shadcodez/SoundNote1/blob/main/LICENSE) is the full permission and the full limit of liability. 
