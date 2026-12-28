@@ -1,0 +1,635 @@
+package com.sonara.eq;
+
+import android.content.Context;
+import android.media.AudioDeviceCallback;
+import android.media.AudioDeviceInfo;
+import android.media.AudioManager;
+import android.media.AudioPlaybackConfiguration;
+import android.media.audiofx.AudioEffect;
+import android.media.audiofx.BassBoost;
+import android.media.audiofx.DynamicsProcessing;
+import android.media.audiofx.Equalizer;
+import android.media.audiofx.LoudnessEnhancer;
+import android.media.audiofx.PresetReverb;
+import android.media.audiofx.Virtualizer;
+import android.os.Build;
+import android.os.Handler;
+import android.os.Looper;
+
+import java.util.ArrayList;
+import java.util.List;
+
+/**
+ * Inserts Sonara on Android's output mix (session 0), which is the path speaker,
+ * wired, and non-offloaded Bluetooth audio all share.
+ */
+final class EqEngine {
+    interface Listener {
+        void onChanged();
+    }
+
+    static final class State {
+        boolean attached;
+        boolean hasControl;
+        boolean offload;
+        boolean bypass;
+        String route = "Speaker";
+        String engine = "Starting";
+        String detail = "";
+    }
+
+    private static final int SESSION = 0;
+    private static final float[] PRE_HZ = {60, 120, 250, 500, 1000, 2000, 4000, 8000, 12000, 16000};
+    private static final float[] POST_HZ = {2500, 5000, 9000, 14000};
+    private static final float[] MBC_HZ = {150, 500, 1600, 5000, 12000};
+    /** Downward expansion. Lows open up; highs stay at 1 so they are not gated. */
+    private static final float[] MBC_EXPAND = {4.0f, 2.2f, 1.2f, 1f, 1f};
+    /** Gate sits under the hit and above the tail. -90 means the band is idle. */
+    private static final float[] MBC_GATE = {-18f, -24f, -36f, -90f, -90f};
+    private static final float[] MBC_ATTACK = {0.003f, 0.004f, 0.008f, 0.01f, 0.01f};
+    private static final float[] MBC_RELEASE = {0.055f, 0.07f, 0.09f, 0.1f, 0.1f};
+
+    private final Context context;
+    private final AudioManager audioManager;
+    private final Handler handler = new Handler(Looper.getMainLooper());
+    private final State state = new State();
+    private final List<Listener> listeners = new ArrayList<>();
+
+    private DynamicsProcessing dynamics;
+    private Equalizer equalizer;
+    private BassBoost bassBoost;
+    private Virtualizer virtualizer;
+    private LoudnessEnhancer loudness;
+    private PresetReverb reverb;
+    private Prefs current;
+    private boolean open;
+    private int boundCount = -1;
+    private float[] activeHz = Profiles.BANDS_10;
+    private boolean mbcActive;
+
+    private final AudioDeviceCallback devices = new AudioDeviceCallback() {
+        @Override
+        public void onAudioDevicesAdded(AudioDeviceInfo[] addedDevices) {
+            scheduleRebind();
+        }
+
+        @Override
+        public void onAudioDevicesRemoved(AudioDeviceInfo[] removedDevices) {
+            scheduleRebind();
+        }
+    };
+
+    private final Runnable rebind = new Runnable() {
+        @Override
+        public void run() {
+            if (!open || current == null) return;
+            releaseEffects();
+            attachEffects(current);
+            publish();
+        }
+    };
+
+    private final Runnable watch = new Runnable() {
+        @Override
+        public void run() {
+            if (!open) return;
+            boolean offload = offloadActive();
+            String route = describeRoute();
+            if (offload != state.offload || !route.equals(state.route)) {
+                state.offload = offload;
+                state.route = route;
+                publish();
+            }
+            handler.postDelayed(this, 1200);
+        }
+    };
+
+    EqEngine(Context context) {
+        this.context = context.getApplicationContext();
+        this.audioManager = (AudioManager) this.context.getSystemService(Context.AUDIO_SERVICE);
+    }
+
+    State state() {
+        return state;
+    }
+
+    void addListener(Listener listener) {
+        if (!listeners.contains(listener)) listeners.add(listener);
+    }
+
+    void removeListener(Listener listener) {
+        listeners.remove(listener);
+    }
+
+    void update(Prefs prefs) {
+        current = prefs;
+        if (!open) return;
+        if (prefs.bypass) {
+            releaseEffects();
+            state.attached = false;
+            state.hasControl = false;
+            state.bypass = true;
+            state.engine = "Bypassed";
+            state.detail = "Original audio. Turn bypass off to hear SoundNote.";
+            publish();
+            return;
+        }
+        if (prefs.bandCount != boundCount) {
+            releaseEffects();
+            attachEffects(prefs);
+            publish();
+            return;
+        }
+        if (dynamics == null && equalizer == null) {
+            attachEffects(prefs);
+            publish();
+            return;
+        }
+        if (dynamics != null && !writeDynamics(dynamics, prefs)) {
+            release(dynamics);
+            dynamics = null;
+            mbcActive = false;
+            attachEffects(prefs);
+            publish();
+            return;
+        }
+        if (equalizer != null) writeEqualizer(equalizer, prefs);
+        writeSupport(prefs);
+        state.bypass = false;
+        state.attached = true;
+        state.hasControl = controlHeld();
+        state.engine = dynamics != null ? mixerLabel(prefs) : "Device equalizer";
+        state.detail = state.hasControl ? supportDetail(prefs) : "Another app still has control of the system mix.";
+        publish();
+    }
+
+    private boolean writeDynamics(DynamicsProcessing effect, Prefs prefs) {
+        float[] gains = Profiles.resample(prefs.bands, Profiles.freqsFor(prefs.bandCount), activeHz);
+        return writeDynamics(effect, prefs, gains);
+    }
+
+    private boolean writeDynamics(DynamicsProcessing effect, Prefs prefs, float[] gains) {
+        try {
+            for (int i = 0; i < activeHz.length; i++) {
+                float gain = clamp(i < gains.length ? gains[i] : 0f, -12f, 12f);
+                if (i == 0) gain = clamp(gain + prefs.bass * 0.06f, -12f, 12f);
+                effect.setPreEqBandAllChannelsTo(i, new DynamicsProcessing.EqBand(true, activeHz[i], gain));
+            }
+            float clarity = prefs.clarity / 100f;
+            float[] postGain = {clarity * 1.0f, clarity * 2.0f, clarity * 3.2f, clarity * 2.2f};
+            for (int i = 0; i < POST_HZ.length; i++) {
+                effect.setPostEqBandAllChannelsTo(i, new DynamicsProcessing.EqBand(true, POST_HZ[i], postGain[i]));
+            }
+            float punch = prefs.punch / 100f;
+            effect.setInputGainAllChannelsTo(0f);
+            if (mbcActive) writeMbc(effect, punch);
+            effect.setLimiterAllChannelsTo(new DynamicsProcessing.Limiter(
+                true, true, 0, 0.001f, 0.05f, 20f, -0.8f, 0f
+            ));
+            effect.setEnabled(true);
+            return true;
+        } catch (RuntimeException ignored) {
+            return false;
+        }
+    }
+
+    private void writeMbc(DynamicsProcessing effect, float punch) {
+        for (int i = 0; i < MBC_HZ.length; i++) {
+            float expand = 1f + (MBC_EXPAND[i] - 1f) * punch;
+            float gate = -90f + (MBC_GATE[i] + 90f) * punch;
+            float restore = (i == 0 ? 1.0f : i == 1 ? 0.35f : 0f) * punch;
+            effect.setMbcBandAllChannelsTo(i, new DynamicsProcessing.MbcBand(
+                true,
+                MBC_HZ[i],
+                MBC_ATTACK[i],
+                MBC_RELEASE[i],
+                1f,
+                0f,
+                0f,
+                gate,
+                expand,
+                0f,
+                restore
+            ));
+        }
+    }
+
+    private void writeEqualizer(Equalizer eq, Prefs prefs) {
+        try {
+            short bands = eq.getNumberOfBands();
+            short[] range = eq.getBandLevelRange();
+            float[] sum = new float[bands];
+            float[] weight = new float[bands];
+            for (int i = 0; i < prefs.bands.length; i++) {
+                int target = (int) (Profiles.freqsFor(prefs.bandCount)[i] * 1000);
+                int best = 0;
+                int bestDist = Integer.MAX_VALUE;
+                for (short b = 0; b < bands; b++) {
+                    int dist = Math.abs(eq.getCenterFreq(b) - target);
+                    if (dist < bestDist) {
+                        bestDist = dist;
+                        best = b;
+                    }
+                }
+                sum[best] += prefs.bands[i];
+                weight[best] += 1f;
+            }
+            for (short b = 0; b < bands; b++) {
+                float db = weight[b] == 0 ? 0 : sum[b] / weight[b];
+                if (b == bands - 1) db += prefs.clarity * 0.04f;
+                if (b == 0) db += prefs.bass * 0.05f;
+                int mb = Math.round(db * 100f);
+                if (mb < range[0]) mb = range[0];
+                if (mb > range[1]) mb = range[1];
+                eq.setBandLevel(b, (short) mb);
+            }
+            eq.setEnabled(true);
+        } catch (RuntimeException ignored) {
+            release(equalizer);
+            equalizer = null;
+        }
+    }
+
+    private void writeSupport(Prefs prefs) {
+        try {
+            if (bassBoost != null) {
+                if (bassBoost.getStrengthSupported()) {
+                    bassBoost.setStrength((short) Math.max(0, Math.min(1000, prefs.bass * 10)));
+                }
+                bassBoost.setEnabled(prefs.bass > 0);
+            }
+            if (virtualizer != null) {
+                if (virtualizer.getStrengthSupported()) {
+                    virtualizer.setStrength((short) Math.max(0, Math.min(1000, prefs.width * 10)));
+                }
+                virtualizer.setEnabled(prefs.width > 0);
+            }
+            if (loudness != null) {
+                if (dynamics != null) {
+                    loudness.setTargetGain(0);
+                    loudness.setEnabled(false);
+                } else {
+                    loudness.setTargetGain(Math.max(0, Math.min(800, prefs.punch * 8)));
+                    loudness.setEnabled(prefs.punch > 0);
+                }
+            }
+            if (reverb != null) {
+                reverb.setPreset(reverbPreset(prefs.ambience));
+                reverb.setEnabled(prefs.ambience > 0);
+            }
+        } catch (RuntimeException ignored) {
+            /* a route change will rebuild the chain */
+        }
+    }
+
+    void open(Prefs prefs) {
+        current = prefs;
+        if (!open) {
+            open = true;
+            audioManager.registerAudioDeviceCallback(devices, handler);
+            handler.post(watch);
+        }
+        releaseEffects();
+        if (!prefs.bypass) attachEffects(prefs);
+        else {
+            state.attached = false;
+            state.engine = "Bypassed";
+            state.detail = "Original audio. Turn bypass off to hear SoundNote.";
+        }
+        state.bypass = prefs.bypass;
+        state.route = describeRoute();
+        state.offload = offloadActive();
+        publish();
+    }
+
+    void close() {
+        open = false;
+        handler.removeCallbacks(rebind);
+        handler.removeCallbacks(watch);
+        try {
+            audioManager.unregisterAudioDeviceCallback(devices);
+        } catch (RuntimeException ignored) {
+            /* not registered */
+        }
+        releaseEffects();
+        state.attached = false;
+        state.hasControl = false;
+        state.engine = "Off";
+        state.detail = "";
+        boundCount = -1;
+        publish();
+    }
+
+    private void scheduleRebind() {
+        handler.removeCallbacks(rebind);
+        handler.postDelayed(rebind, 280);
+    }
+
+    private void attachEffects(Prefs prefs) {
+        boolean dynamicsOk = attachDynamics(prefs);
+        if (!dynamicsOk) attachClassicEqualizer(prefs);
+        attachSupport(prefs);
+        state.attached = dynamics != null || equalizer != null;
+        state.hasControl = controlHeld();
+        if (!state.attached) {
+            state.engine = "Unavailable";
+            state.detail = "This phone refused a system equalizer. Another enhancer may already own the output.";
+        } else if (!state.hasControl) {
+            state.engine = dynamics != null ? mixerLabel(prefs) : "Device equalizer";
+            state.detail = "SoundNote is attached, but another app still has control. Close that equalizer and toggle SoundNote.";
+        } else if (dynamics != null) {
+            state.engine = mixerLabel(prefs);
+            state.detail = supportDetail(prefs);
+        } else {
+            state.engine = "Device equalizer";
+            state.detail = "This phone has no multiband mixer, so SoundNote is using its built-in bands. " + supportDetail(prefs);
+        }
+        state.bypass = false;
+        boundCount = prefs.bandCount;
+    }
+
+    private String mixerLabel(Prefs prefs) {
+        String label = activeHz.length + "-band mixer";
+        if (mbcActive) label += " · expander";
+        if (prefs.bandCount == 31 && activeHz.length < 31) label += " · phone limit";
+        return label;
+    }
+
+    private boolean attachDynamics(Prefs prefs) {
+        if (!effectPresent(AudioEffect.EFFECT_TYPE_DYNAMICS_PROCESSING)) return false;
+        int[] counts = prefs.bandCount >= 31 ? new int[] {31, 10} : new int[] {10};
+        for (int count : counts) {
+            float[] hz = Profiles.freqsFor(count);
+            float[] gains = Profiles.resample(prefs.bands, Profiles.freqsFor(prefs.bandCount), hz);
+            int[] channels = {1, 2};
+            boolean[] compress = {true, false};
+            for (boolean useMbc : compress) {
+                int mbcCount = useMbc ? MBC_HZ.length : 0;
+                for (int channelCount : channels) {
+                    try {
+                        DynamicsProcessing.Config config = new DynamicsProcessing.Config.Builder(
+                            DynamicsProcessing.VARIANT_FAVOR_FREQUENCY_RESOLUTION,
+                            channelCount,
+                            true,
+                            hz.length,
+                            useMbc,
+                            mbcCount,
+                            true,
+                            POST_HZ.length,
+                            true
+                        ).setPreferredFrameDuration(8f).build();
+                        DynamicsProcessing effect = new DynamicsProcessing(0, SESSION, config);
+                        activeHz = hz;
+                        mbcActive = useMbc;
+                        if (!writeDynamics(effect, prefs, gains)) {
+                            effect.release();
+                            mbcActive = false;
+                            continue;
+                        }
+                        dynamics = effect;
+                        return true;
+                    } catch (RuntimeException ignored) {
+                        mbcActive = false;
+                        if (dynamics != null) {
+                            dynamics.release();
+                            dynamics = null;
+                        }
+                    }
+                }
+            }
+        }
+        return false;
+    }
+
+    private void attachClassicEqualizer(Prefs prefs) {
+        try {
+            Equalizer eq = new Equalizer(0, SESSION);
+            short bands = eq.getNumberOfBands();
+            short[] range = eq.getBandLevelRange();
+            float[] sum = new float[bands];
+            float[] weight = new float[bands];
+            for (int i = 0; i < prefs.bands.length; i++) {
+                int target = (int) (Profiles.freqsFor(prefs.bandCount)[i] * 1000);
+                int best = 0;
+                int bestDist = Integer.MAX_VALUE;
+                for (short b = 0; b < bands; b++) {
+                    int dist = Math.abs(eq.getCenterFreq(b) - target);
+                    if (dist < bestDist) {
+                        bestDist = dist;
+                        best = b;
+                    }
+                }
+                sum[best] += prefs.bands[i];
+                weight[best] += 1f;
+            }
+            for (short b = 0; b < bands; b++) {
+                float db = weight[b] == 0 ? 0 : sum[b] / weight[b];
+                if (b == bands - 1) db += prefs.clarity * 0.04f;
+                if (b == 0) db += prefs.bass * 0.05f;
+                int mb = Math.round(db * 100f);
+                if (mb < range[0]) mb = range[0];
+                if (mb > range[1]) mb = range[1];
+                eq.setBandLevel(b, (short) mb);
+            }
+            eq.setEnabled(true);
+            equalizer = eq;
+        } catch (RuntimeException ignored) {
+            equalizer = null;
+        }
+    }
+
+    private void attachSupport(Prefs prefs) {
+        try {
+            BassBoost boost = new BassBoost(0, SESSION);
+            if (boost.getStrengthSupported()) {
+                boost.setStrength((short) Math.max(0, Math.min(1000, prefs.bass * 10)));
+            }
+            boost.setEnabled(prefs.bass > 0);
+            bassBoost = boost;
+        } catch (RuntimeException ignored) {
+            bassBoost = null;
+        }
+        try {
+            Virtualizer width = new Virtualizer(0, SESSION);
+            if (width.getStrengthSupported()) {
+                width.setStrength((short) Math.max(0, Math.min(1000, prefs.width * 10)));
+            }
+            width.setEnabled(prefs.width > 0);
+            virtualizer = width;
+        } catch (RuntimeException ignored) {
+            virtualizer = null;
+        }
+        try {
+            LoudnessEnhancer enhancer = new LoudnessEnhancer(SESSION);
+            enhancer.setTargetGain(Math.max(0, Math.min(800, prefs.punch * 8)));
+            enhancer.setEnabled(prefs.punch > 0);
+            loudness = enhancer;
+        } catch (RuntimeException ignored) {
+            loudness = null;
+        }
+        try {
+            PresetReverb room = new PresetReverb(0, SESSION);
+            room.setPreset(reverbPreset(prefs.ambience));
+            room.setEnabled(prefs.ambience > 0);
+            reverb = room;
+        } catch (RuntimeException ignored) {
+            reverb = null;
+        }
+    }
+
+    private String supportDetail(Prefs prefs) {
+        if (prefs.ambience > 0 && reverb == null) {
+            return "Ambience is not available on this phone's system mix. Clarity, bass, punch, and width still apply.";
+        }
+        if (mbcActive) return "Punch expands the lows: the hit stays up and the tail drops. Highs are left alone.";
+        if (dynamics != null) return "Equalizer and limiter are on. This phone rejected the expander.";
+        return "Processing the system mix.";
+    }
+
+    private static short reverbPreset(int amount) {
+        if (amount <= 0) return PresetReverb.PRESET_NONE;
+        if (amount < 20) return PresetReverb.PRESET_SMALLROOM;
+        if (amount < 40) return PresetReverb.PRESET_MEDIUMROOM;
+        if (amount < 60) return PresetReverb.PRESET_LARGEROOM;
+        if (amount < 80) return PresetReverb.PRESET_MEDIUMHALL;
+        return PresetReverb.PRESET_LARGEHALL;
+    }
+
+    private boolean controlHeld() {
+        AudioEffect primary = dynamics != null ? dynamics : equalizer;
+        if (primary == null) return false;
+        try {
+            return primary.hasControl();
+        } catch (RuntimeException ignored) {
+            return false;
+        }
+    }
+
+    private boolean effectPresent(java.util.UUID type) {
+        AudioEffect.Descriptor[] effects = AudioEffect.queryEffects();
+        if (effects == null) return false;
+        for (AudioEffect.Descriptor descriptor : effects) {
+            if (type.equals(descriptor.type)) return true;
+        }
+        return false;
+    }
+
+    private void releaseEffects() {
+        release(dynamics);
+        release(equalizer);
+        release(bassBoost);
+        release(virtualizer);
+        release(loudness);
+        release(reverb);
+        dynamics = null;
+        equalizer = null;
+        bassBoost = null;
+        virtualizer = null;
+        loudness = null;
+        reverb = null;
+        mbcActive = false;
+    }
+
+    private static void release(AudioEffect effect) {
+        if (effect == null) return;
+        try {
+            effect.setEnabled(false);
+            effect.release();
+        } catch (RuntimeException ignored) {
+            /* already gone */
+        }
+    }
+
+    private boolean offloadActive() {
+        if (Build.VERSION.SDK_INT < 29) return false;
+        try {
+            java.lang.reflect.Method method = AudioPlaybackConfiguration.class.getMethod("isOffloadedPlayback");
+            List<AudioPlaybackConfiguration> configs = audioManager.getActivePlaybackConfigurations();
+            for (AudioPlaybackConfiguration config : configs) {
+                Object value = method.invoke(config);
+                if (value instanceof Boolean && (Boolean) value) return true;
+            }
+        } catch (ReflectiveOperationException ignored) {
+            return false;
+        }
+        return false;
+    }
+
+    private String describeRoute() {
+        AudioDeviceInfo[] devicesNow = audioManager.getDevices(AudioManager.GET_DEVICES_OUTPUTS);
+        AudioDeviceInfo best = null;
+        int bestRank = -1;
+        for (AudioDeviceInfo device : devicesNow) {
+            int rank = rank(device.getType());
+            if (rank > bestRank) {
+                bestRank = rank;
+                best = device;
+            }
+        }
+        if (best == null || bestRank <= 0) return "Speaker";
+        String name = "";
+        try {
+            CharSequence product = best.getProductName();
+            name = product == null ? "" : product.toString().trim();
+        } catch (SecurityException ignored) {
+            name = "";
+        }
+        String kind = kind(best.getType());
+        if (name.isEmpty() || name.equalsIgnoreCase(kind)) return kind;
+        return kind + " · " + name;
+    }
+
+    private static int rank(int type) {
+        switch (type) {
+            case AudioDeviceInfo.TYPE_BLUETOOTH_A2DP:
+            case AudioDeviceInfo.TYPE_BLUETOOTH_SCO:
+            case 26: // BLE headset
+            case 27: // BLE speaker
+            case 30: // BLE broadcast
+                return 4;
+            case AudioDeviceInfo.TYPE_USB_HEADSET:
+            case AudioDeviceInfo.TYPE_USB_DEVICE:
+            case AudioDeviceInfo.TYPE_USB_ACCESSORY:
+                return 3;
+            case AudioDeviceInfo.TYPE_WIRED_HEADPHONES:
+            case AudioDeviceInfo.TYPE_WIRED_HEADSET:
+                return 2;
+            case AudioDeviceInfo.TYPE_BUILTIN_SPEAKER:
+                return 1;
+            default:
+                return 0;
+        }
+    }
+
+    private static String kind(int type) {
+        switch (type) {
+            case AudioDeviceInfo.TYPE_BLUETOOTH_A2DP:
+            case AudioDeviceInfo.TYPE_BLUETOOTH_SCO:
+            case 26:
+            case 27:
+            case 30:
+                return "Bluetooth";
+            case AudioDeviceInfo.TYPE_USB_HEADSET:
+            case AudioDeviceInfo.TYPE_USB_DEVICE:
+            case AudioDeviceInfo.TYPE_USB_ACCESSORY:
+                return "USB";
+            case AudioDeviceInfo.TYPE_WIRED_HEADPHONES:
+            case AudioDeviceInfo.TYPE_WIRED_HEADSET:
+                return "Wired";
+            default:
+                return "Speaker";
+        }
+    }
+
+    private void publish() {
+        if (state.offload && state.route.startsWith("Bluetooth") && !state.bypass) {
+            state.detail = "Bluetooth hardware offload is active, so this phone is skipping software EQ. In Developer options, enable Disable Bluetooth A2DP hardware offload, then reconnect the headset.";
+        }
+        List<Listener> copy = new ArrayList<>(listeners);
+        for (Listener listener : copy) listener.onChanged();
+    }
+
+    private static float clamp(float value, float min, float max) {
+        return Math.max(min, Math.min(max, value));
+    }
+}

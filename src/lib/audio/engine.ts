@@ -1,0 +1,488 @@
+import { renderDemoLoop } from "@/lib/audio/demo";
+import { BANDS, type Effects } from "@/lib/audio/profiles";
+
+export type EngineSnapshot = {
+  bands: number[];
+  freqs: number[];
+  q: number;
+  effects: Effects;
+  power: boolean;
+  volume: number;
+  bypass: boolean;
+};
+
+function expandCurve(amount: number): Float32Array<ArrayBuffer> {
+  const n = 1024;
+  const curve = new Float32Array(new ArrayBuffer(n * 4));
+  const ratio = 1 + amount * 2.4;
+  const knee = 0.32;
+  for (let i = 0; i < n; i++) {
+    const x = (i / (n - 1)) * 2 - 1;
+    const sign = Math.sign(x);
+    const mag = Math.abs(x);
+    const y = mag >= knee ? mag : knee * (mag / knee) ** ratio;
+    curve[i] = sign * y;
+  }
+  return curve;
+}
+
+function exciterCurve(): Float32Array<ArrayBuffer> {
+  const n = 1024;
+  const curve = new Float32Array(new ArrayBuffer(n * 4));
+  const k = 8;
+  const norm = Math.tanh(k);
+  for (let i = 0; i < n; i++) {
+    const x = (i / (n - 1)) * 2 - 1;
+    curve[i] = Math.tanh(k * x) / norm;
+  }
+  return curve;
+}
+
+export class SonaraEngine {
+  private ctx: AudioContext | null = null;
+  private input: GainNode | null = null;
+  private dry: GainNode | null = null;
+  private wet: GainNode | null = null;
+  private master: GainNode | null = null;
+  private analyser: AnalyserNode | null = null;
+  private bands: BiquadFilterNode[] = [];
+  private chainFreqs: number[] = [];
+  private chainQ = 0;
+  private bass: BiquadFilterNode | null = null;
+  private exciter: GainNode | null = null;
+  private punch: DynamicsCompressorNode | null = null;
+  private expander: WaveShaperNode | null = null;
+  private makeup: GainNode | null = null;
+  private side: GainNode | null = null;
+  private send: GainNode | null = null;
+  private feedbackL: GainNode | null = null;
+  private feedbackR: GainNode | null = null;
+  private media: HTMLAudioElement | null = null;
+  private mediaSource: MediaElementAudioSourceNode | null = null;
+  private micStream: MediaStream | null = null;
+  private micSource: MediaStreamAudioSourceNode | null = null;
+  private demoBuffer: AudioBuffer | null = null;
+  private demoNode: AudioBufferSourceNode | null = null;
+  private toneNodes: OscillatorNode[] = [];
+  private toneGain: GainNode | null = null;
+  private current: AudioNode | null = null;
+  private snapshot: EngineSnapshot | null = null;
+  private building: Promise<void> | null = null;
+
+  get analyserNode() {
+    return this.analyser;
+  }
+
+  async ensure(): Promise<AudioContext> {
+    if (!this.ctx) {
+      const ctx = new AudioContext();
+      this.ctx = ctx;
+      this.building = this.build(ctx);
+    }
+    await this.building;
+    if (this.ctx.state !== "running") await this.ctx.resume();
+    if (this.snapshot) this.push(this.snapshot);
+    return this.ctx;
+  }
+
+  apply(snapshot: EngineSnapshot) {
+    this.snapshot = snapshot;
+    if (this.ctx && this.master) this.push(snapshot);
+  }
+
+  async playDemo(): Promise<void> {
+    const ctx = await this.ensure();
+    this.stopSources();
+    if (!this.demoBuffer) this.demoBuffer = await renderDemoLoop();
+    const node = ctx.createBufferSource();
+    node.buffer = this.demoBuffer;
+    node.loop = true;
+    node.connect(this.input!);
+    node.start();
+    this.demoNode = node;
+    this.current = node;
+  }
+
+  async playTone(): Promise<void> {
+    const ctx = await this.ensure();
+    this.stopSources();
+    const gain = ctx.createGain();
+    gain.gain.value = 0.08;
+    const notes = [196, 247, 392];
+    const nodes = notes.map((freq, index) => {
+      const osc = ctx.createOscillator();
+      osc.type = index === 0 ? "sawtooth" : "triangle";
+      osc.frequency.value = freq;
+      osc.connect(gain);
+      osc.start();
+      return osc;
+    });
+    gain.connect(this.input!);
+    this.toneNodes = nodes;
+    this.toneGain = gain;
+    this.current = gain;
+  }
+
+  async playFile(file: File): Promise<void> {
+    const ctx = await this.ensure();
+    this.stopSources();
+    if (!this.media) {
+      const audio = new Audio();
+      audio.loop = true;
+      audio.preload = "auto";
+      this.media = audio;
+      this.mediaSource = ctx.createMediaElementSource(audio);
+    }
+    const url = this.media.src;
+    if (url.startsWith("blob:")) URL.revokeObjectURL(url);
+    this.media.src = URL.createObjectURL(file);
+    this.mediaSource!.connect(this.input!);
+    this.current = this.mediaSource;
+    await this.media.play();
+  }
+
+  async playMic(): Promise<void> {
+    const ctx = await this.ensure();
+    this.stopSources();
+    const stream = await navigator.mediaDevices.getUserMedia({
+      audio: { echoCancellation: true, noiseSuppression: false, autoGainControl: false },
+    });
+    const source = ctx.createMediaStreamSource(stream);
+    source.connect(this.input!);
+    this.micStream = stream;
+    this.micSource = source;
+    this.current = source;
+  }
+
+  pauseFile() {
+    this.media?.pause();
+  }
+
+  async resumeFile() {
+    await this.ensure();
+    if (this.media && this.media.src) {
+      this.stopMic();
+      this.stopDemo();
+      try {
+        this.mediaSource?.disconnect();
+      } catch {
+        /* already disconnected */
+      }
+      this.mediaSource?.connect(this.input!);
+      this.current = this.mediaSource;
+      await this.media.play();
+    }
+  }
+
+  stop() {
+    this.stopSources();
+  }
+
+  private stopSources() {
+    this.stopDemo();
+    this.stopTone();
+    this.stopMic();
+    this.media?.pause();
+    try {
+      this.mediaSource?.disconnect();
+    } catch {
+      /* not connected */
+    }
+    this.current = null;
+  }
+
+  private stopTone() {
+    for (const osc of this.toneNodes) {
+      try {
+        osc.stop();
+      } catch {
+        /* already stopped */
+      }
+      try {
+        osc.disconnect();
+      } catch {
+        /* already disconnected */
+      }
+    }
+    this.toneNodes = [];
+    try {
+      this.toneGain?.disconnect();
+    } catch {
+      /* already disconnected */
+    }
+    this.toneGain = null;
+  }
+
+  private stopDemo() {
+    try {
+      this.demoNode?.stop();
+    } catch {
+      /* already stopped */
+    }
+    try {
+      this.demoNode?.disconnect();
+    } catch {
+      /* already disconnected */
+    }
+    this.demoNode = null;
+  }
+
+  private stopMic() {
+    this.micStream?.getTracks().forEach((track) => track.stop());
+    this.micStream = null;
+    try {
+      this.micSource?.disconnect();
+    } catch {
+      /* already disconnected */
+    }
+    this.micSource = null;
+  }
+
+  private async build(ctx: AudioContext) {
+    const input = ctx.createGain();
+    input.channelCount = 2;
+    input.channelCountMode = "explicit";
+    input.channelInterpretation = "speakers";
+
+    const dry = ctx.createGain();
+    const wet = ctx.createGain();
+    const master = ctx.createGain();
+    const analyser = ctx.createAnalyser();
+    analyser.fftSize = 2048;
+    analyser.smoothingTimeConstant = 0.72;
+    analyser.minDecibels = -92;
+    analyser.maxDecibels = -8;
+
+    const filters = BANDS.map((freq) => {
+      const filter = ctx.createBiquadFilter();
+      filter.type = "peaking";
+      filter.frequency.value = freq;
+      filter.Q.value = 1.4;
+      filter.gain.value = 0;
+      return filter;
+    });
+    filters.reduce((prev, next) => {
+      prev.connect(next);
+      return next;
+    });
+    input.connect(filters[0]!);
+
+    const bass = ctx.createBiquadFilter();
+    bass.type = "lowshelf";
+    bass.frequency.value = 80;
+    bass.gain.value = 0;
+    filters[filters.length - 1]!.connect(bass);
+
+    const high = ctx.createBiquadFilter();
+    high.type = "highpass";
+    high.frequency.value = 3200;
+    high.Q.value = 0.7;
+    const shaper = ctx.createWaveShaper();
+    shaper.curve = exciterCurve();
+    shaper.oversample = "2x";
+    const exciter = ctx.createGain();
+    exciter.gain.value = 0;
+    bass.connect(high);
+    high.connect(shaper);
+    shaper.connect(exciter);
+
+    const body = ctx.createGain();
+    bass.connect(body);
+
+    const expander = ctx.createWaveShaper();
+    expander.curve = expandCurve(0);
+    const punch = ctx.createDynamicsCompressor();
+    punch.threshold.value = -1;
+    punch.knee.value = 0;
+    punch.ratio.value = 12;
+    punch.attack.value = 0.001;
+    punch.release.value = 0.05;
+    const makeup = ctx.createGain();
+    body.connect(expander);
+    exciter.connect(expander);
+    expander.connect(punch);
+    punch.connect(makeup);
+
+    const splitter = ctx.createChannelSplitter(2);
+    const merger = ctx.createChannelMerger(2);
+    const mid = ctx.createGain();
+    const sideSum = ctx.createGain();
+    const side = ctx.createGain();
+    const midL = ctx.createGain();
+    const midR = ctx.createGain();
+    const invR = ctx.createGain();
+    midL.gain.value = 0.5;
+    midR.gain.value = 0.5;
+    invR.gain.value = -0.5;
+    side.gain.value = 1;
+    makeup.connect(splitter);
+    splitter.connect(midL, 0);
+    splitter.connect(midR, 1);
+    midL.connect(mid);
+    midR.connect(mid);
+    const sideL = ctx.createGain();
+    sideL.gain.value = 0.5;
+    splitter.connect(sideL, 0);
+    splitter.connect(invR, 1);
+    sideL.connect(sideSum);
+    invR.connect(sideSum);
+    sideSum.connect(side);
+    mid.connect(merger, 0, 0);
+    mid.connect(merger, 0, 1);
+    side.connect(merger, 0, 0);
+    const sideNeg = ctx.createGain();
+    sideNeg.gain.value = -1;
+    side.connect(sideNeg);
+    sideNeg.connect(merger, 0, 1);
+
+    const delayL = ctx.createDelay(0.2);
+    const delayR = ctx.createDelay(0.2);
+    delayL.delayTime.value = 0.029;
+    delayR.delayTime.value = 0.043;
+    const fbFilterL = ctx.createBiquadFilter();
+    const fbFilterR = ctx.createBiquadFilter();
+    fbFilterL.type = "lowpass";
+    fbFilterR.type = "lowpass";
+    fbFilterL.frequency.value = 4200;
+    fbFilterR.frequency.value = 4200;
+    const feedbackL = ctx.createGain();
+    const feedbackR = ctx.createGain();
+    feedbackL.gain.value = 0;
+    feedbackR.gain.value = 0;
+    const send = ctx.createGain();
+    send.gain.value = 0;
+    const returnGain = ctx.createGain();
+    returnGain.gain.value = 0.9;
+    merger.connect(send);
+    send.connect(delayL);
+    send.connect(delayR);
+    delayL.connect(fbFilterL);
+    delayR.connect(fbFilterR);
+    fbFilterL.connect(feedbackL);
+    fbFilterR.connect(feedbackR);
+    feedbackL.connect(delayR);
+    feedbackR.connect(delayL);
+    fbFilterL.connect(returnGain);
+    fbFilterR.connect(returnGain);
+
+    const mix = ctx.createGain();
+    merger.connect(mix);
+    returnGain.connect(mix);
+
+    const limiter = ctx.createDynamicsCompressor();
+    limiter.threshold.value = -1.8;
+    limiter.knee.value = 1;
+    limiter.ratio.value = 18;
+    limiter.attack.value = 0.002;
+    limiter.release.value = 0.08;
+    mix.connect(limiter);
+    limiter.connect(wet);
+
+    input.connect(dry);
+    dry.connect(master);
+    wet.connect(master);
+    master.connect(analyser);
+    analyser.connect(ctx.destination);
+
+    this.input = input;
+    this.dry = dry;
+    this.wet = wet;
+    this.master = master;
+    this.analyser = analyser;
+    this.bands = filters;
+    this.bass = bass;
+    this.exciter = exciter;
+    this.punch = punch;
+    this.expander = expander;
+    this.makeup = makeup;
+    this.side = side;
+    this.send = send;
+    this.feedbackL = feedbackL;
+    this.feedbackR = feedbackR;
+  }
+
+  private push(snapshot: EngineSnapshot) {
+    const ctx = this.ctx;
+    if (!ctx || !this.master || !this.dry || !this.wet || !this.bass || !this.exciter || !this.punch || !this.expander || !this.makeup || !this.side || !this.send || !this.feedbackL || !this.feedbackR) {
+      return;
+    }
+    const now = ctx.currentTime;
+    const tau = 0.02;
+    this.ensureChain(snapshot.freqs, snapshot.q);
+    snapshot.bands.forEach((gain, index) => {
+      this.bands[index]?.gain.setTargetAtTime(gain, now, tau);
+    });
+    for (let index = snapshot.bands.length; index < this.bands.length; index++) {
+      this.bands[index]?.gain.setTargetAtTime(0, now, tau);
+    }
+    const bassDb = (snapshot.effects.bass / 100) * 10;
+    this.bass.gain.setTargetAtTime(bassDb, now, tau);
+    this.exciter.gain.setTargetAtTime((snapshot.effects.clarity / 100) * 0.42, now, tau);
+
+    const punch = snapshot.effects.punch / 100;
+    this.expander.curve = expandCurve(punch);
+    this.punch.threshold.setTargetAtTime(-1, now, tau);
+    this.punch.ratio.setTargetAtTime(12, now, tau);
+    this.punch.attack.setTargetAtTime(0.001, now, tau);
+    this.makeup.gain.setTargetAtTime(1, now, tau);
+
+    this.side.gain.setTargetAtTime(1 + (snapshot.effects.width / 100) * 1.35, now, tau);
+
+    const room = snapshot.effects.ambience / 100;
+    this.send.gain.setTargetAtTime(room * 0.42, now, tau);
+    const fb = room * 0.38;
+    this.feedbackL.gain.setTargetAtTime(fb, now, tau);
+    this.feedbackR.gain.setTargetAtTime(fb, now, tau);
+
+    const hear = snapshot.power && !snapshot.bypass;
+    this.dry.gain.setTargetAtTime(hear ? 0 : 1, now, 0.012);
+    this.wet.gain.setTargetAtTime(hear ? 1 : 0, now, 0.012);
+    this.master.gain.setTargetAtTime(snapshot.volume / 100, now, tau);
+  }
+
+  private ensureChain(freqs: number[], q: number) {
+    if (!this.ctx || !this.input || !this.bass || freqs.length === 0) return;
+    const same =
+      this.chainQ === q &&
+      this.chainFreqs.length === freqs.length &&
+      this.chainFreqs.every((freq, index) => freq === freqs[index]);
+    if (same) return;
+    if (this.bands[0]) {
+      try {
+        this.input.disconnect(this.bands[0]);
+      } catch {
+        /* not wired */
+      }
+      try {
+        this.bands[this.bands.length - 1]?.disconnect(this.bass);
+      } catch {
+        /* not wired */
+      }
+      for (const filter of this.bands) filter.disconnect();
+    }
+    const filters = freqs.map((freq) => {
+      const filter = this.ctx!.createBiquadFilter();
+      filter.type = "peaking";
+      filter.frequency.value = freq;
+      filter.Q.value = q;
+      filter.gain.value = 0;
+      return filter;
+    });
+    filters.reduce((prev, next) => {
+      prev.connect(next);
+      return next;
+    });
+    this.input.connect(filters[0]!);
+    filters[filters.length - 1]!.connect(this.bass);
+    this.bands = filters;
+    this.chainFreqs = freqs.slice();
+    this.chainQ = q;
+  }
+}
+
+let engine: SonaraEngine | null = null;
+
+export function getEngine(): SonaraEngine {
+  if (!engine) engine = new SonaraEngine();
+  return engine;
+}

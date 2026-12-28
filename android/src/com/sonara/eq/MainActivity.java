@@ -1,0 +1,861 @@
+package com.sonara.eq;
+
+import android.Manifest;
+import android.app.Activity;
+import android.app.AlertDialog;
+import android.content.Intent;
+import android.content.pm.PackageManager;
+import android.graphics.Bitmap;
+import android.graphics.BitmapFactory;
+import android.graphics.Color;
+import android.graphics.Typeface;
+import android.graphics.drawable.GradientDrawable;
+import android.net.Uri;
+import android.os.Build;
+import android.os.Bundle;
+import android.provider.Settings;
+import android.util.TypedValue;
+import android.view.Gravity;
+import android.view.View;
+import android.widget.Button;
+import android.widget.LinearLayout;
+import android.widget.ScrollView;
+import android.widget.SeekBar;
+import android.widget.TextView;
+
+import java.io.FileOutputStream;
+import java.io.InputStream;
+
+public final class MainActivity extends Activity implements EqEngine.Listener {
+    private static final int REQ_NOTIFICATIONS = 7;
+    private static final int REQ_WALL = 41;
+
+    private int BG = 0xFF101114;
+    private int SURFACE = 0xFF1A1D22;
+    private int FG = 0xFFF2EFE9;
+    private int MUTED = 0xFF9A9488;
+    private int ACCENT = 0xFFE8A04A;
+    private int EDGE = 0xFF2E333B;
+
+    private Prefs prefs;
+    private Appearance appearance;
+    private ResponseView responseView;
+    private TextView routeView;
+    private TextView engineView;
+    private TextView detailView;
+    private Button powerButton;
+    private Button bypassButton;
+    private Button toneButton;
+    private final SeekBar[] bandBars = new SeekBar[31];
+    private final TextView[] bandReadout = new TextView[31];
+    private Button tenButton;
+    private Button wideButton;
+    private final SeekBar[] effectBars = new SeekBar[5];
+    private final java.util.ArrayList<Button> presetButtons = new java.util.ArrayList<>();
+    private boolean painting;
+
+    @Override
+    protected void onCreate(Bundle savedInstanceState) {
+        super.onCreate(savedInstanceState);
+        prefs = Prefs.load(this);
+        appearance = Appearance.load(this);
+        Appearance.Look look = appearance.look();
+        BG = look.bg;
+        FG = look.fg;
+        ACCENT = look.accent;
+        int panelAlpha = 255 - Math.round(appearance.panels * 2.1f);
+        SURFACE = (panelAlpha << 24) | (look.surface & 0x00FFFFFF);
+        EDGE = look.edge != 0 ? look.edge : Appearance.mix(look.surface, FG, 0.22f);
+        MUTED = Appearance.mix(FG, BG, 0.45f);
+        getWindow().setStatusBarColor(BG);
+        getWindow().setNavigationBarColor(BG);
+
+        ScrollView scroll = new ScrollView(this);
+        scroll.setFillViewport(true);
+        scroll.setBackground(Appearance.background(this, BG, appearance.veil));
+        LinearLayout root = column(20);
+        root.setPadding(dp(20), dp(20), dp(20), dp(32));
+        scroll.addView(root);
+
+        TextView title = text("SoundNote", 28, FG, true);
+        TextView subtitle = text("Equalizer for everything this phone plays", 14, MUTED, false);
+        LinearLayout hero = row();
+        hero.setPadding(0, dp(4), 0, dp(4));
+        LinearLayout titles = column(4);
+        titles.addView(title);
+        titles.addView(subtitle);
+        hero.addView(titles, weight());
+
+        LinearLayout stack = column(8);
+        powerButton = button("On");
+        bypassButton = button("Bypass");
+        toneButton = button("Test tone");
+        for (Button item : new Button[] {powerButton, bypassButton, toneButton}) {
+            item.setMinHeight(dp(40));
+            item.setPadding(dp(8), 0, dp(8), 0);
+            item.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
+            stack.addView(item);
+        }
+        LinearLayout.LayoutParams stackLp = new LinearLayout.LayoutParams(dp(112), LinearLayout.LayoutParams.WRAP_CONTENT);
+        stackLp.leftMargin = dp(8);
+        hero.addView(stack, stackLp);
+        root.addView(hero);
+
+        LinearLayout status = card();
+        routeView = text("Speaker", 16, FG, true);
+        engineView = text("Off", 13, ACCENT, false);
+        detailView = text("Turn SoundNote on. Leave the notification up so the mixer stays attached.", 13, MUTED, false);
+        status.addView(routeView);
+        status.addView(engineView);
+        status.addView(detailView);
+        root.addView(status);
+
+        responseView = new ResponseView(this);
+        responseView.setAccent(ACCENT);
+        LinearLayout responseCard = card();
+        responseCard.addView(text("Response", 13, MUTED, true));
+        LinearLayout.LayoutParams responseLp = new LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT, dp(150));
+        responseCard.addView(responseView, responseLp);
+        root.addView(responseCard);
+
+        root.addView(fold("presets", "Presets", presetSummary(), true, presetRow()));
+
+        LinearLayout eq = column(8);
+        LinearLayout mode = row();
+        tenButton = button("10");
+        wideButton = button("31");
+        tenButton.setOnClickListener(v -> setBandCount(10));
+        wideButton.setOnClickListener(v -> setBandCount(31));
+        mode.addView(tenButton, weight());
+        mode.addView(spacer(8));
+        mode.addView(wideButton, weight());
+        eq.addView(mode);
+        for (int i = 0; i < prefs.bands.length; i++) eq.addView(bandRow(i));
+        root.addView(fold("eq", "Equalizer", eqSummary(), true, eq));
+
+        LinearLayout fx = column(8);
+        fx.addView(effectRow("Clarity", 0));
+        fx.addView(effectRow("Ambience", 1));
+        fx.addView(effectRow("Punch", 2));
+        fx.addView(effectRow("Width", 3));
+        fx.addView(effectRow("Bass", 4));
+        root.addView(fold("fx", "Effects", fxSummary(), true, fx));
+
+        LinearLayout help = column(8);
+        help.addView(text(
+            "Speaker and wired headphones go through this mixer. Bluetooth does too, unless the phone offloads audio straight to the headset chip. If a headset ignores the EQ, open developer options and enable Disable Bluetooth A2DP hardware offload, then reconnect.",
+            14, MUTED, false
+        ));
+        Button dev = button("Developer settings");
+        dev.setOnClickListener(v -> openDeveloperSettings());
+        Button battery = button("Battery settings");
+        battery.setOnClickListener(v -> {
+            try {
+                startActivity(new Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS));
+            } catch (RuntimeException ignored) {
+                startActivity(new Intent(Settings.ACTION_SETTINGS));
+            }
+        });
+        help.addView(dev);
+        help.addView(battery);
+        root.addView(fold("bluetooth", "Bluetooth", "Speaker, wired, and Bluetooth", false, help));
+        root.addView(fold("settings", "Settings", settingsSummary(), false, settingsBody()));
+
+        powerButton.setOnClickListener(v -> togglePower());
+        bypassButton.setOnClickListener(v -> {
+            prefs = copy(prefs.power, !prefs.bypass);
+            prefs.save(this);
+            push();
+            paint();
+        });
+        toneButton.setOnClickListener(v -> toggleTone());
+
+        setContentView(scroll);
+        paint();
+    }
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+        prefs = Prefs.load(this);
+        EqService service = EqService.get();
+        if (service != null && service.engine() != null) service.engine().addListener(this);
+        paint();
+    }
+
+    @Override
+    protected void onPause() {
+        EqService service = EqService.get();
+        if (service != null && service.engine() != null) service.engine().removeListener(this);
+        super.onPause();
+    }
+
+    @Override
+    public void onChanged() {
+        runOnUiThread(this::paintStatus);
+    }
+
+    @Override
+    public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] grantResults) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults);
+        if (requestCode == REQ_NOTIFICATIONS) startService();
+    }
+
+    private void togglePower() {
+        boolean next = !prefs.power;
+        prefs = copy(next, prefs.bypass);
+        prefs.save(this);
+        if (next) {
+            if (Build.VERSION.SDK_INT >= 33
+                && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
+                requestPermissions(new String[] {Manifest.permission.POST_NOTIFICATIONS}, REQ_NOTIFICATIONS);
+                return;
+            }
+            startService();
+        } else {
+            Intent stop = new Intent(this, EqService.class);
+            stop.setAction(EqService.ACTION_STOP);
+            startService(stop);
+        }
+        paint();
+    }
+
+    private void startService() {
+        Intent intent = new Intent(this, EqService.class);
+        if (Build.VERSION.SDK_INT >= 26) startForegroundService(intent);
+        else startService(intent);
+        paint();
+    }
+
+    private void push() {
+        EqService service = EqService.get();
+        if (service != null && service.engine() != null && prefs.power) service.engine().update(prefs);
+    }
+
+    private void toggleTone() {
+        if (!prefs.power) {
+            detailView.setText("Turn SoundNote on, then play the test tone.");
+            return;
+        }
+        EqService service = EqService.get();
+        if (service == null || service.tone() == null) {
+            startService();
+            detailView.setText("Starting the mixer. Tap test tone once more.");
+            return;
+        }
+        if (service.tone().isPlaying()) service.tone().stop();
+        else service.tone().start();
+        paintStatus();
+    }
+
+    private void paint() {
+        painting = true;
+        for (int i = 0; i < prefs.bands.length && i < bandBars.length; i++) {
+            if (bandBars[i] == null) continue;
+            bandBars[i].setProgress(Math.round((prefs.bands[i] + 12f) * 2f));
+            bandReadout[i].setText(db(prefs.bands[i]));
+        }
+        int[] fx = {prefs.clarity, prefs.ambience, prefs.punch, prefs.width, prefs.bass};
+        for (int i = 0; i < effectBars.length; i++) {
+            if (effectBars[i] != null) effectBars[i].setProgress(fx[i]);
+        }
+        painting = false;
+        if (responseView != null) {
+            responseView.setCurve(prefs.bands, Profiles.freqsFor(prefs.bandCount), prefs.bandCount >= 31 ? 4.32f : 1.4f, prefs.bass);
+        }
+        paintStatus();
+        paintActions();
+    }
+
+    private void paintActions() {
+        powerButton.setText(prefs.power ? "On" : "Off");
+        stylePrimary(powerButton, prefs.power);
+        bypassButton.setText("Bypass");
+        stylePrimary(bypassButton, prefs.bypass);
+        EqService service = EqService.get();
+        boolean playing = service != null && service.tone() != null && service.tone().isPlaying();
+        toneButton.setText(playing ? "Stop tone" : "Test tone");
+        stylePrimary(toneButton, playing);
+        stylePrimary(tenButton, prefs.bandCount == 10);
+        stylePrimary(wideButton, prefs.bandCount == 31);
+        for (Button chip : presetButtons) {
+            stylePrimary(chip, prefs.preset.equals(chip.getTag()));
+        }
+    }
+
+    private void paintStatus() {
+        EqService service = EqService.get();
+        paintActions();
+        if (!prefs.power || service == null || service.engine() == null) {
+            routeView.setText(prefs.power ? "Attaching" : "Off");
+            engineView.setText(prefs.power ? "Starting the system mix" : "Not processing");
+            if (!prefs.power) {
+                detailView.setText("Turn SoundNote on. Leave the notification up so the mixer stays attached to speaker, wired, and Bluetooth output.");
+            }
+            return;
+        }
+        EqEngine.State state = service.engine().state();
+        routeView.setText(state.route);
+        engineView.setText(state.engine + (state.hasControl || state.bypass ? "" : " · no control"));
+        detailView.setText(state.detail == null || state.detail.isEmpty()
+            ? "Processing the system mix."
+            : state.detail);
+    }
+
+    private void commitBands() {
+        if (painting) return;
+        float[] bands = new float[prefs.bands.length];
+        for (int i = 0; i < bands.length; i++) {
+            bands[i] = bandBars[i].getProgress() / 2f - 12f;
+            bandReadout[i].setText(db(bands[i]));
+        }
+        prefs = new Prefs(prefs.power, prefs.bypass, "custom", prefs.bandCount, bands, prefs.clarity, prefs.ambience, prefs.punch, prefs.width, prefs.bass);
+        prefs.save(this);
+        push();
+    }
+
+    private void commitEffect(int index, int value) {
+        if (painting) return;
+        int clarity = index == 0 ? value : prefs.clarity;
+        int ambience = index == 1 ? value : prefs.ambience;
+        int punch = index == 2 ? value : prefs.punch;
+        int width = index == 3 ? value : prefs.width;
+        int bass = index == 4 ? value : prefs.bass;
+        prefs = new Prefs(prefs.power, prefs.bypass, "custom", prefs.bandCount, prefs.bands, clarity, ambience, punch, width, bass);
+        prefs.save(this);
+        push();
+    }
+
+    private void applyPreset(Profiles.Preset preset) {
+        int kept = prefs.bandCount;
+        float[] bands = Profiles.resample(preset.bands, Profiles.BANDS_10, Profiles.freqsFor(kept));
+        prefs = new Prefs(prefs.power, false, preset.id, kept, bands, preset.clarity, preset.ambience, preset.punch, preset.width, preset.bass);
+        prefs.save(this);
+        push();
+        paint();
+    }
+
+    private Prefs copy(boolean power, boolean bypass) {
+        return new Prefs(power, bypass, prefs.preset, prefs.bandCount, prefs.bands, prefs.clarity, prefs.ambience, prefs.punch, prefs.width, prefs.bass);
+    }
+
+    private View fold(String key, String title, String summary, boolean startOpen, View body) {
+        boolean open = appearance.open(this, key, startOpen);
+        LinearLayout box = column(0);
+        GradientDrawable shape = new GradientDrawable();
+        shape.setColor(SURFACE);
+        shape.setCornerRadius(dp(16));
+        stroke(shape);
+        box.setBackground(shape);
+        box.setPadding(dp(12), dp(8), dp(12), dp(8));
+        LinearLayout.LayoutParams boxLp = new LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        boxLp.topMargin = dp(8);
+        box.setLayoutParams(boxLp);
+
+        LinearLayout head = row();
+        TextView chevron = text(open ? "v" : ">", 16, ACCENT, true);
+        chevron.setWidth(dp(18));
+        TextView label = text(title, 15, FG, true);
+        TextView sum = text(summary, 12, MUTED, false);
+        sum.setSingleLine(true);
+        sum.setVisibility(open ? View.GONE : View.VISIBLE);
+        head.addView(chevron);
+        head.addView(label);
+        head.addView(sum, weight());
+        body.setVisibility(open ? View.VISIBLE : View.GONE);
+        body.setPadding(0, dp(8), 0, dp(4));
+        head.setOnClickListener(v -> {
+            boolean next = body.getVisibility() != View.VISIBLE;
+            body.setVisibility(next ? View.VISIBLE : View.GONE);
+            sum.setVisibility(next ? View.GONE : View.VISIBLE);
+            chevron.setText(next ? "v" : ">");
+            appearance.setOpen(this, key, next);
+        });
+        box.addView(head);
+        box.addView(body);
+        return box;
+    }
+
+    private View settingsBody() {
+        LinearLayout body = column(10);
+        body.addView(text("Colors and one wallpaper, saved on this phone.", 13, MUTED, false));
+        LinearLayout grid = column(8);
+        LinearLayout row = null;
+        for (int i = 0; i < Appearance.LOOKS.length; i++) {
+            Appearance.Look look = Appearance.LOOKS[i];
+            if (i % 3 == 0) {
+                row = row();
+                grid.addView(row);
+            }
+            Button chip = button(look.name);
+            chip.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
+            chip.setPadding(dp(6), 0, dp(6), 0);
+            stylePrimary(chip, !appearance.custom && look.name.equals(appearance.theme));
+            chip.setOnClickListener(v -> {
+                appearance.theme = look.name;
+                appearance.custom = false;
+                appearance.save(this);
+                recreate();
+            });
+            LinearLayout.LayoutParams lp = weight();
+            lp.height = dp(44);
+            if (i % 3 != 0) lp.leftMargin = dp(8);
+            row.addView(chip, lp);
+        }
+        body.addView(grid);
+        body.addView(text("Custom colors", 13, FG, true));
+        body.addView(colorRow("Background", 0));
+        body.addView(colorRow("Cards", 1));
+        body.addView(colorRow("Text", 2));
+        body.addView(colorRow("Accent", 3));
+
+        Button pick = button("Wallpaper");
+        pick.setOnClickListener(v -> {
+            Intent intent = new Intent(Intent.ACTION_GET_CONTENT);
+            intent.setType("image/*");
+            startActivityForResult(Intent.createChooser(intent, "Wallpaper"), REQ_WALL);
+        });
+        body.addView(pick);
+        if (Appearance.wallpaperFile(this).exists()) {
+            Button clear = button("Remove wallpaper");
+            clear.setOnClickListener(v -> {
+                Appearance.wallpaperFile(this).delete();
+                recreate();
+            });
+            body.addView(clear);
+        }
+        TextView veilLabel = text("Wallpaper show " + appearance.veil, 13, MUTED, false);
+        SeekBar veil = new SeekBar(this);
+        veil.setMax(100);
+        veil.setProgress(appearance.veil);
+        veil.setProgressTintList(android.content.res.ColorStateList.valueOf(ACCENT));
+        veil.setThumbTintList(android.content.res.ColorStateList.valueOf(ACCENT));
+        veil.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
+            @Override public void onProgressChanged(SeekBar seekBar, int progress, boolean fromUser) {
+                veilLabel.setText("Wallpaper show " + progress);
+                if (!fromUser) return;
+                appearance.veil = progress;
+                appearance.save(MainActivity.this);
+            }
+            @Override public void onStartTrackingTouch(SeekBar seekBar) {}
+            @Override public void onStopTrackingTouch(SeekBar seekBar) {
+                recreate();
+            }
+        });
+        body.addView(veilLabel);
+        body.addView(veil);
+        body.addView(text("0 hides the photo. 100 lets it show through.", 12, MUTED, false));
+        TextView panelLabel = text("Panel transparency " + appearance.panels, 13, MUTED, false);
+        SeekBar panels = new SeekBar(this);
+        panels.setMax(100);
+        panels.setProgress(appearance.panels);
+        panels.setProgressTintList(android.content.res.ColorStateList.valueOf(ACCENT));
+        panels.setThumbTintList(android.content.res.ColorStateList.valueOf(ACCENT));
+        panels.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
+            @Override public void onProgressChanged(SeekBar seekBar, int progress, boolean fromUser) {
+                panelLabel.setText("Panel transparency " + progress);
+                if (!fromUser) return;
+                appearance.panels = progress;
+                appearance.save(MainActivity.this);
+            }
+            @Override public void onStartTrackingTouch(SeekBar seekBar) {}
+            @Override public void onStopTrackingTouch(SeekBar seekBar) {
+                recreate();
+            }
+        });
+        body.addView(panelLabel);
+        body.addView(panels);
+        body.addView(text("0 keeps panels solid. 100 lets the wallpaper through the cards.", 12, MUTED, false));
+        Button reset = button("Reset colors");
+        reset.setOnClickListener(v -> {
+            appearance.theme = "Studio";
+            appearance.custom = false;
+            appearance.save(this);
+            recreate();
+        });
+        body.addView(reset);
+        return body;
+    }
+
+    private View colorRow(String label, int channel) {
+        LinearLayout row = row();
+        row.addView(text(label, 14, FG, false), weight());
+        Button swatch = new Button(this);
+        swatch.setText("");
+        swatch.setMinHeight(dp(36));
+        GradientDrawable chip = new GradientDrawable();
+        chip.setColor(colorChannel(channel));
+        chip.setCornerRadius(dp(10));
+        chip.setStroke(dp(1), EDGE);
+        swatch.setBackground(chip);
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(dp(84), dp(36));
+        swatch.setOnClickListener(v -> editColor(label, channel));
+        row.addView(swatch, lp);
+        return row;
+    }
+
+    private int colorChannel(int channel) {
+        Appearance.Look look = appearance.look();
+        switch (channel) {
+            case 0: return look.bg;
+            case 1: return look.surface;
+            case 2: return look.fg;
+            default: return look.accent;
+        }
+    }
+
+    private void editColor(String label, int channel) {
+        appearance.beginCustom();
+        int start = colorChannel(channel);
+        float[] hsv = new float[3];
+        Color.colorToHSV(start, hsv);
+        LinearLayout box = column(8);
+        box.setPadding(dp(18), dp(8), dp(18), dp(4));
+        View preview = new View(this);
+        preview.setLayoutParams(new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(36)));
+        GradientDrawable previewShape = new GradientDrawable();
+        previewShape.setCornerRadius(dp(10));
+        previewShape.setColor(start);
+        preview.setBackground(previewShape);
+        box.addView(preview);
+        SeekBar hue = colorSlider(Math.round(hsv[0]), 360);
+        SeekBar sat = colorSlider(Math.round(hsv[1] * 100f), 100);
+        SeekBar value = colorSlider(Math.round(hsv[2] * 100f), 100);
+        Runnable paint = () -> {
+            int color = Color.HSVToColor(new float[] {hue.getProgress(), sat.getProgress() / 100f, value.getProgress() / 100f});
+            previewShape.setColor(color);
+        };
+        SeekBar.OnSeekBarChangeListener listener = new SeekBar.OnSeekBarChangeListener() {
+            @Override public void onProgressChanged(SeekBar seekBar, int progress, boolean fromUser) { paint.run(); }
+            @Override public void onStartTrackingTouch(SeekBar seekBar) {}
+            @Override public void onStopTrackingTouch(SeekBar seekBar) {}
+        };
+        hue.setOnSeekBarChangeListener(listener);
+        sat.setOnSeekBarChangeListener(listener);
+        value.setOnSeekBarChangeListener(listener);
+        box.addView(text("Hue", 12, MUTED, false));
+        box.addView(hue);
+        box.addView(text("Saturation", 12, MUTED, false));
+        box.addView(sat);
+        box.addView(text("Brightness", 12, MUTED, false));
+        box.addView(value);
+        new AlertDialog.Builder(this)
+            .setTitle(label)
+            .setView(box)
+            .setNegativeButton("Cancel", null)
+            .setPositiveButton("Use", (dialog, which) -> {
+                int color = Color.HSVToColor(new float[] {hue.getProgress(), sat.getProgress() / 100f, value.getProgress() / 100f});
+                switch (channel) {
+                    case 0: appearance.bgColor = color; break;
+                    case 1: appearance.surfaceColor = color; break;
+                    case 2: appearance.fgColor = color; break;
+                    default: appearance.accentColor = color; break;
+                }
+                appearance.custom = true;
+                appearance.save(this);
+                recreate();
+            })
+            .show();
+    }
+
+    private SeekBar colorSlider(int progress, int max) {
+        SeekBar bar = new SeekBar(this);
+        bar.setMax(max);
+        bar.setProgress(progress);
+        bar.setProgressTintList(android.content.res.ColorStateList.valueOf(ACCENT));
+        bar.setThumbTintList(android.content.res.ColorStateList.valueOf(ACCENT));
+        return bar;
+    }
+
+    private String presetSummary() {
+        return Profiles.byId(prefs.preset).name + " · " + prefs.bandCount + " band";
+    }
+
+    private String eqSummary() {
+        float min = 0;
+        float max = 0;
+        for (float band : prefs.bands) {
+            min = Math.min(min, band);
+            max = Math.max(max, band);
+        }
+        return prefs.bandCount + " band · " + db(min) + " to " + db(max) + " dB";
+    }
+
+    private String fxSummary() {
+        return "C" + prefs.clarity + " A" + prefs.ambience + " P" + prefs.punch + " W" + prefs.width + " B" + prefs.bass;
+    }
+
+    private String settingsSummary() {
+        String wall = Appearance.wallpaperFile(this).exists() ? " · wallpaper" : "";
+        return appearance.look().name + wall;
+    }
+
+    @Override
+    protected void onActivityResult(int requestCode, int resultCode, Intent data) {
+        super.onActivityResult(requestCode, resultCode, data);
+        if (requestCode != REQ_WALL || resultCode != RESULT_OK || data == null || data.getData() == null) return;
+        Uri uri = data.getData();
+        try (InputStream in = getContentResolver().openInputStream(uri)) {
+            if (in == null) return;
+            Bitmap bitmap = BitmapFactory.decodeStream(in);
+            if (bitmap == null) return;
+            int max = 1600;
+            float scale = Math.min(1f, max / (float) Math.max(bitmap.getWidth(), bitmap.getHeight()));
+            Bitmap scaled = Bitmap.createScaledBitmap(
+                bitmap,
+                Math.max(1, Math.round(bitmap.getWidth() * scale)),
+                Math.max(1, Math.round(bitmap.getHeight() * scale)),
+                true
+            );
+            try (FileOutputStream out = new FileOutputStream(Appearance.wallpaperFile(this))) {
+                scaled.compress(Bitmap.CompressFormat.JPEG, 82, out);
+            }
+            if (scaled != bitmap) scaled.recycle();
+            bitmap.recycle();
+            recreate();
+        } catch (Exception ignored) {
+            if (detailView != null) detailView.setText("Could not save that wallpaper.");
+        }
+    }
+
+    private View presetRow() {
+        LinearLayout grid = column(8);
+        LinearLayout row = null;
+        presetButtons.clear();
+        for (int i = 0; i < Profiles.ALL.length; i++) {
+            Profiles.Preset preset = Profiles.ALL[i];
+            if (i % 3 == 0) {
+                row = row();
+                grid.addView(row);
+            }
+            Button chip = button(preset.name);
+            chip.setAllCaps(false);
+            chip.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
+            chip.setPadding(dp(6), 0, dp(6), 0);
+            chip.setTag(preset.id);
+            chip.setOnClickListener(v -> applyPreset(preset));
+            presetButtons.add(chip);
+            LinearLayout.LayoutParams lp = weight();
+            lp.height = dp(44);
+            if (i % 3 != 0) lp.leftMargin = dp(8);
+            row.addView(chip, lp);
+        }
+        int remainder = Profiles.ALL.length % 3;
+        if (remainder != 0 && row != null) {
+            for (int i = remainder; i < 3; i++) {
+                View pad = new View(this);
+                LinearLayout.LayoutParams lp = weight();
+                if (i != 0) lp.leftMargin = dp(8);
+                row.addView(pad, lp);
+            }
+        }
+        return grid;
+    }
+
+    private View bandRow(int index) {
+        LinearLayout row = row();
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        TextView label = text(labelHz(Profiles.freqsFor(prefs.bandCount)[index]), 13, MUTED, false);
+        label.setWidth(dp(56));
+        SeekBar bar = new SeekBar(this);
+        bar.setMax(48);
+        bar.setProgressTintList(android.content.res.ColorStateList.valueOf(ACCENT));
+        bar.setThumbTintList(android.content.res.ColorStateList.valueOf(ACCENT));
+        bandBars[index] = bar;
+        TextView value = text("0", 13, ACCENT, false);
+        value.setGravity(Gravity.END);
+        value.setWidth(dp(44));
+        bandReadout[index] = value;
+        bar.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
+            @Override public void onProgressChanged(SeekBar seekBar, int progress, boolean fromUser) {
+                if (fromUser) commitBands();
+            }
+            @Override public void onStartTrackingTouch(SeekBar seekBar) {}
+            @Override public void onStopTrackingTouch(SeekBar seekBar) {}
+        });
+        row.addView(label);
+        row.addView(bar, weight());
+        row.addView(value);
+        return row;
+    }
+
+    private View effectRow(String name, int index) {
+        LinearLayout wrap = column(4);
+        LinearLayout top = row();
+        TextView value = text(String.valueOf(effectValue(index)), 13, ACCENT, false);
+        top.addView(text(name, 15, FG, false), weight());
+        top.addView(value);
+        SeekBar bar = new SeekBar(this);
+        bar.setMax(100);
+        bar.setProgress(effectValue(index));
+        bar.setProgressTintList(android.content.res.ColorStateList.valueOf(ACCENT));
+        bar.setThumbTintList(android.content.res.ColorStateList.valueOf(ACCENT));
+        effectBars[index] = bar;
+        bar.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
+            @Override public void onProgressChanged(SeekBar seekBar, int progress, boolean fromUser) {
+                value.setText(String.valueOf(progress));
+                if (fromUser) commitEffect(index, progress);
+            }
+            @Override public void onStartTrackingTouch(SeekBar seekBar) {}
+            @Override public void onStopTrackingTouch(SeekBar seekBar) {}
+        });
+        wrap.addView(top);
+        wrap.addView(bar);
+        return wrap;
+    }
+
+    private int effectValue(int index) {
+        switch (index) {
+            case 0: return prefs.clarity;
+            case 1: return prefs.ambience;
+            case 2: return prefs.punch;
+            case 3: return prefs.width;
+            default: return prefs.bass;
+        }
+    }
+
+    private void openDeveloperSettings() {
+        try {
+            startActivity(new Intent(Settings.ACTION_APPLICATION_DEVELOPMENT_SETTINGS));
+        } catch (RuntimeException ignored) {
+            try {
+                startActivity(new Intent(Settings.ACTION_DEVICE_INFO_SETTINGS));
+            } catch (RuntimeException again) {
+                startActivity(new Intent(Settings.ACTION_SETTINGS));
+            }
+        }
+    }
+
+    private LinearLayout column(int gapDp) {
+        LinearLayout layout = new LinearLayout(this);
+        layout.setOrientation(LinearLayout.VERTICAL);
+        layout.setShowDividers(LinearLayout.SHOW_DIVIDER_MIDDLE);
+        layout.setDividerPadding(0);
+        layout.setPadding(0, 0, 0, 0);
+        if (gapDp > 0) layout.setDividerDrawable(spacerDrawable(gapDp));
+        return layout;
+    }
+
+    private LinearLayout row() {
+        LinearLayout layout = new LinearLayout(this);
+        layout.setOrientation(LinearLayout.HORIZONTAL);
+        layout.setGravity(Gravity.CENTER_VERTICAL);
+        return layout;
+    }
+
+    private LinearLayout card() {
+        LinearLayout card = column(8);
+        card.setPadding(dp(14), dp(14), dp(14), dp(14));
+        GradientDrawable shape = new GradientDrawable();
+        shape.setColor(SURFACE);
+        shape.setCornerRadius(dp(16));
+        stroke(shape);
+        card.setBackground(shape);
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        lp.topMargin = dp(8);
+        card.setLayoutParams(lp);
+        return card;
+    }
+
+    private TextView section(String value) {
+        TextView view = text(value, 13, MUTED, true);
+        view.setPadding(0, dp(16), 0, dp(4));
+        return view;
+    }
+
+    private TextView text(String value, int sp, int color, boolean strong) {
+        TextView view = new TextView(this);
+        view.setText(value);
+        view.setTextColor(color);
+        view.setTextSize(TypedValue.COMPLEX_UNIT_SP, sp);
+        view.setTypeface(strong ? Typeface.DEFAULT_BOLD : Typeface.DEFAULT);
+        return view;
+    }
+
+    private Button button(String label) {
+        Button button = new Button(this);
+        button.setText(label);
+        button.setAllCaps(false);
+        button.setTextColor(FG);
+        button.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15);
+        GradientDrawable shape = new GradientDrawable();
+        shape.setColor(SURFACE);
+        shape.setCornerRadius(dp(22));
+        stroke(shape);
+        button.setBackground(shape);
+        button.setMinHeight(dp(48));
+        button.setPadding(dp(16), 0, dp(16), 0);
+        return button;
+    }
+
+    private void stylePrimary(Button button, boolean on) {
+        GradientDrawable shape = new GradientDrawable();
+        shape.setColor(on ? ACCENT : SURFACE);
+        shape.setCornerRadius(dp(22));
+        if (!on) stroke(shape);
+        else if (appearance != null && appearance.look().edge != 0) shape.setStroke(dp(1), EDGE);
+        button.setBackground(shape);
+        button.setTextColor(on ? BG : FG);
+    }
+
+    private void stroke(GradientDrawable shape) {
+        if (appearance != null && appearance.look().edge != 0) shape.setStroke(dp(1), EDGE);
+    }
+
+    private View spacer(int dp) {
+        View view = new View(this);
+        view.setLayoutParams(new LinearLayout.LayoutParams(dp(dp), 1));
+        return view;
+    }
+
+    private android.graphics.drawable.Drawable spacerDrawable(int dp) {
+        GradientDrawable drawable = new GradientDrawable();
+        drawable.setSize(1, dp(dp));
+        drawable.setColor(0x00000000);
+        return drawable;
+    }
+
+    private LinearLayout.LayoutParams weight() {
+        return new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
+    }
+
+    private int dp(int value) {
+        return Math.round(value * getResources().getDisplayMetrics().density);
+    }
+
+    private void setBandCount(int count) {
+        if (prefs.bandCount == count) return;
+        float[] bands;
+        if (!"custom".equals(prefs.preset)) {
+            Profiles.Preset preset = Profiles.byId(prefs.preset);
+            bands = Profiles.resample(preset.bands, Profiles.BANDS_10, Profiles.freqsFor(count));
+        } else {
+            bands = Profiles.resample(prefs.bands, Profiles.freqsFor(prefs.bandCount), Profiles.freqsFor(count));
+        }
+        prefs = new Prefs(prefs.power, prefs.bypass, prefs.preset, count, bands, prefs.clarity, prefs.ambience, prefs.punch, prefs.width, prefs.bass);
+        prefs.save(this);
+        push();
+        recreate();
+    }
+
+    private static String labelHz(float hz) {
+        if (hz >= 1000) {
+            float k = hz / 1000f;
+            if (k == Math.rint(k)) return ((int) k) + "k";
+            String text = Float.toString(Math.round(k * 100f) / 100f);
+            return text + "k";
+        }
+        if (hz == Math.rint(hz)) return String.valueOf((int) hz);
+        return String.valueOf(hz);
+    }
+
+    private static String db(float value) {
+        float rounded = Math.round(value * 2f) / 2f;
+        if (rounded == 0) return "0";
+        String text = rounded == Math.rint(rounded) ? String.valueOf((int) rounded) : String.valueOf(rounded);
+        return rounded > 0 ? "+" + text : text;
+    }
+}

@@ -1,0 +1,666 @@
+import { useEffect, useRef, useState, type ReactNode } from "react";
+import {
+  Bluetooth,
+  ChevronRight,
+  Download,
+  Mic,
+  Pause,
+  Play,
+  RotateCcw,
+  Save,
+  Speaker,
+  Trash2,
+  Upload,
+} from "lucide-react";
+import { Fader } from "@/components/fader";
+import { Stage } from "@/components/stage";
+import { getEngine } from "@/lib/audio/engine";
+import {
+  BANDS,
+  BUILTIN_PRESETS,
+  formatDb,
+  formatHz,
+  freqsFor,
+  qFor,
+  type Effects,
+} from "@/lib/audio/profiles";
+import { useEqStore } from "@/lib/audio/store";
+import { LOOKS, mix, useLook, withAlpha } from "@/lib/look";
+
+const EFFECTS: { key: keyof Effects; label: string; hint: string }[] = [
+  { key: "clarity", label: "Clarity", hint: "Air and consonants" },
+  { key: "ambience", label: "Ambience", hint: "Short room" },
+  { key: "punch", label: "Punch", hint: "Low-end hit, shorter tail" },
+  { key: "width", label: "Width", hint: "Stereo, center stays" },
+  { key: "bass", label: "Bass", hint: "Shelf under 80 Hz" },
+];
+
+export function Console() {
+  const bands = useEqStore((s) => s.bands);
+  const bandCount = useEqStore((s) => s.bandCount);
+  const effects = useEqStore((s) => s.effects);
+  const power = useEqStore((s) => s.power);
+  const volume = useEqStore((s) => s.volume);
+  const presetId = useEqStore((s) => s.presetId);
+  const custom = useEqStore((s) => s.custom);
+  const source = useEqStore((s) => s.source);
+  const fileName = useEqStore((s) => s.fileName);
+  const message = useEqStore((s) => s.message);
+  const setBand = useEqStore((s) => s.setBand);
+  const setEffect = useEqStore((s) => s.setEffect);
+  const setPower = useEqStore((s) => s.setPower);
+  const setVolume = useEqStore((s) => s.setVolume);
+  const setBandCount = useEqStore((s) => s.setBandCount);
+  const applyPreset = useEqStore((s) => s.applyPreset);
+  const saveCustom = useEqStore((s) => s.saveCustom);
+  const deleteCustom = useEqStore((s) => s.deleteCustom);
+  const resetBands = useEqStore((s) => s.resetBands);
+  const setTransport = useEqStore((s) => s.setTransport);
+
+  const [bypass, setBypass] = useState(false);
+  const [naming, setNaming] = useState(false);
+  const [draft, setDraft] = useState("");
+  const [busy, setBusy] = useState(false);
+  const fileRef = useRef<HTMLInputElement>(null);
+  const wallRef = useRef<HTMLInputElement>(null);
+  const look = useLook();
+  const [presetsOpen, togglePresets] = useOpen("presets", true);
+  const [eqOpen, toggleEq] = useOpen("eq", true);
+  const [fxOpen, toggleFx] = useOpen("fx", true);
+  const [btOpen, toggleBt] = useOpen("bluetooth", false);
+  const [settingsOpen, toggleSettings] = useOpen("settings", false);
+
+  useEffect(() => {
+    void useEqStore.persist.rehydrate();
+  }, []);
+
+  useEffect(() => {
+    getEngine().apply({ bands, freqs: freqsFor(bandCount), q: qFor(bandCount), effects, power, volume, bypass });
+  }, [bands, effects, power, volume, bypass, bandCount]);
+
+  async function run(task: () => Promise<void>, next: () => void) {
+    setBusy(true);
+    try {
+      await task();
+      next();
+    } catch (error) {
+      const text = error instanceof Error ? error.message : "Audio could not start.";
+      setTransport("idle", "", text);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  useEffect(() => {
+    const root = document.documentElement;
+    const panelAlpha = 1 - (look.panel / 100) * 0.82;
+    root.style.setProperty("--color-bg", look.look.bg);
+    root.style.setProperty("--color-surface", withAlpha(look.look.surface, panelAlpha));
+    root.style.setProperty("--color-surface-2", withAlpha(mix(look.look.surface, look.look.fg, 0.14), panelAlpha));
+    root.style.setProperty("--color-fg", look.look.fg);
+    root.style.setProperty("--color-accent", look.look.accent);
+    root.style.setProperty("--color-muted", mix(look.look.fg, look.look.bg, 0.45));
+    root.style.setProperty("--color-border", look.look.edge ?? mix(look.look.surface, look.look.fg, 0.22));
+    document.body.style.backgroundColor = look.look.bg;
+    document.body.style.color = look.look.fg;
+    if (look.wallpaper) {
+      const veil = withAlpha(look.look.bg, 1 - look.veil / 100);
+      document.body.style.backgroundImage = `linear-gradient(${veil}, ${veil}), url(${look.wallpaper})`;
+      document.body.style.backgroundSize = "cover";
+      document.body.style.backgroundPosition = "center";
+      document.body.style.backgroundAttachment = "fixed";
+    } else {
+      document.body.style.backgroundImage = "";
+    }
+  }, [look.look, look.wallpaper, look.veil, look.panel]);
+
+  const playing = source === "demo" || source === "file" || source === "mic" || source === "tone";
+  const activePreset =
+    BUILTIN_PRESETS.find((preset) => preset.id === presetId) ?? custom.find((preset) => preset.id === presetId);
+  const bandLow = bands.length ? Math.min(...bands) : 0;
+  const bandHigh = bands.length ? Math.max(...bands) : 0;
+
+  return (
+    <main className="mx-auto flex w-full max-w-6xl flex-col gap-4 px-4 py-4 sm:px-6 sm:py-8">
+      <header className="flex items-center gap-3">
+        <div className="min-w-0 flex-1">
+          <div className="flex items-center gap-2">
+            <span className="grid size-8 shrink-0 place-items-center rounded-lg bg-accent text-bg" aria-hidden>
+              <Speaker className="size-4" />
+            </span>
+            <h1 className="truncate text-xl font-semibold tracking-tight">SoundNote</h1>
+          </div>
+          <p className="mt-1 text-sm text-muted">10 or 31 band system equalizer. Hear it here first.</p>
+        </div>
+        <div className="flex w-28 shrink-0 flex-col gap-2">
+          <button
+            type="button"
+            aria-pressed={power}
+            onClick={() => setPower(!power)}
+            className={`h-11 rounded-full text-sm font-medium ${power ? "bg-accent text-bg" : "bg-surface text-fg"}`}
+          >
+            {power ? "On" : "Off"}
+          </button>
+          <button
+            type="button"
+            aria-pressed={bypass}
+            onClick={() => setBypass((value) => !value)}
+            className={`h-11 rounded-full text-sm ${
+              bypass ? "bg-accent text-bg" : "border border-border bg-surface text-fg"
+            }`}
+          >
+            Bypass
+          </button>
+          <button
+            type="button"
+            disabled={busy}
+            aria-pressed={source === "tone"}
+            onClick={() => {
+              if (source === "tone") {
+                getEngine().stop();
+                setTransport("idle", "", "Test tone stopped.");
+                return;
+              }
+              void run(
+                () => getEngine().playTone(),
+                () => setTransport("tone", "", "Test tone is running through the mixer."),
+              );
+            }}
+            className={`h-11 rounded-full text-sm ${
+              source === "tone" ? "bg-accent text-bg" : "border border-border bg-surface text-fg"
+            }`}
+          >
+            {source === "tone" ? "Stop tone" : "Test tone"}
+          </button>
+        </div>
+      </header>
+
+      <section className="overflow-hidden rounded-2xl border border-border bg-surface">
+        <div className="flex items-center justify-between gap-3 px-4 pt-3">
+          <p className="text-xs tracking-wide text-muted uppercase">Response</p>
+          <p className="truncate text-sm text-fg">{bypass || !power ? "Bypassed" : message}</p>
+        </div>
+        <div className="h-44 sm:h-56">
+          <Stage bands={bands} centers={freqsFor(bandCount)} q={qFor(bandCount)} bass={effects.bass} live={playing && power && !bypass} />
+        </div>
+      </section>
+
+      <Fold
+        title="Presets"
+        summary={`${activePreset?.name ?? "Custom"} · ${bandCount} band`}
+        open={presetsOpen}
+        onToggle={togglePresets}
+      >
+        <p className="mb-3 text-xs text-muted">Choosing one keeps the {bandCount}-band grid.</p>
+        <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
+          {BUILTIN_PRESETS.map((preset) => (
+            <button
+              key={preset.id}
+              type="button"
+              aria-pressed={presetId === preset.id}
+              onClick={() => applyPreset(preset.id)}
+              className={`h-10 rounded-xl px-2 text-sm ${
+                presetId === preset.id ? "bg-accent text-bg" : "border border-border bg-bg text-fg"
+              }`}
+            >
+              {preset.name}
+            </button>
+          ))}
+          {custom.map((preset) => (
+            <span key={preset.id} className="flex min-w-0">
+              <button
+                type="button"
+                aria-pressed={presetId === preset.id}
+                onClick={() => applyPreset(preset.id)}
+                className={`h-10 min-w-0 flex-1 truncate rounded-l-xl px-2 text-sm ${
+                  presetId === preset.id ? "bg-accent text-bg" : "border border-border bg-bg text-fg"
+                }`}
+              >
+                {preset.name}
+              </button>
+              <button
+                type="button"
+                aria-label={`Delete ${preset.name}`}
+                onClick={() => deleteCustom(preset.id)}
+                className="grid h-10 w-9 shrink-0 place-items-center rounded-r-xl border border-l-0 border-border bg-bg text-muted"
+              >
+                <Trash2 className="size-3.5" />
+              </button>
+            </span>
+          ))}
+        </div>
+        {presetId === "custom" && (
+          <p className="mt-2 text-xs text-muted">Custom curve, still on {bandCount} bands.</p>
+        )}
+      </Fold>
+
+      <section className="flex flex-col gap-4 lg:flex-row">
+        <Fold
+          title="Equalizer"
+          summary={`${bandCount} band · ${formatDb(bandLow)} to ${formatDb(bandHigh)} dB`}
+          open={eqOpen}
+          onToggle={toggleEq}
+          className="min-w-0 flex-1"
+        >
+          <div className="mb-3 flex items-center justify-end gap-2">
+            <div className="flex items-center gap-2">
+              <div className="flex rounded-full border border-border p-0.5" role="group" aria-label="Band count">
+                {([10, 31] as const).map((count) => (
+                  <button
+                    key={count}
+                    type="button"
+                    aria-pressed={bandCount === count}
+                    onClick={() => setBandCount(count)}
+                    className={`h-9 rounded-full px-3 text-sm ${
+                      bandCount === count ? "bg-accent text-bg" : "text-muted"
+                    }`}
+                  >
+                    {count}
+                  </button>
+                ))}
+              </div>
+              <button type="button" onClick={resetBands} className="inline-flex h-9 items-center gap-1.5 text-sm text-muted">
+                <RotateCcw className="size-3.5" />
+                Flat bands
+              </button>
+            </div>
+          </div>
+          <div className={bandCount === 10 ? "grid grid-cols-10 gap-1" : "flex gap-1 overflow-x-auto pb-2"}>
+            {(bandCount === 31 ? freqsFor(31) : BANDS).map((hz, index) => (
+              <div key={hz} className={bandCount === 31 ? "w-10 shrink-0" : "min-w-0"}>
+                <Fader
+                  label={formatHz(hz)}
+                  value={bands[index] ?? 0}
+                  onChange={(value) => setBand(index, value)}
+                />
+              </div>
+            ))}
+          </div>
+          <p className="mt-3 text-xs text-muted">
+            {bandCount === 31
+              ? "31 bands, one-third octave, ±12 dB. Scroll sideways. Double-tap a fader to zero it."
+              : "10 bands, ±12 dB. Double-tap a fader to zero it. Switch to 31 for the fine grid."}
+          </p>
+        </Fold>
+
+        <Fold
+          title="Effects"
+          summary={EFFECTS.map((effect) => `${effect.label.slice(0, 1)}${effects[effect.key]}`).join(" ")}
+          open={fxOpen}
+          onToggle={toggleFx}
+          className="flex w-full flex-col lg:w-72"
+        >
+          {EFFECTS.map((effect) => (
+            <label key={effect.key} className="block">
+              <span className="flex items-baseline justify-between gap-3">
+                <span className="text-sm">{effect.label}</span>
+                <span className="font-mono text-xs text-accent tabular-nums">{effects[effect.key]}</span>
+              </span>
+              <input
+                type="range"
+                min={0}
+                max={100}
+                value={effects[effect.key]}
+                aria-label={effect.label}
+                onChange={(event) => setEffect(effect.key, Number(event.target.value))}
+                className="mt-2 h-11 w-full accent-accent"
+              />
+              <span className="text-xs text-muted">{effect.hint}</span>
+            </label>
+          ))}
+          <label className="mt-auto block border-t border-border pt-3">
+            <span className="flex items-baseline justify-between">
+              <span className="text-sm">Level</span>
+              <span className="font-mono text-xs text-muted tabular-nums">{volume}</span>
+            </span>
+            <input
+              type="range"
+              min={0}
+              max={100}
+              value={volume}
+              aria-label="Level"
+              onChange={(event) => setVolume(Number(event.target.value))}
+              className="mt-2 h-11 w-full accent-accent"
+            />
+          </label>
+        </Fold>
+      </section>
+
+      <section
+        className="rounded-2xl border border-dashed border-border bg-surface p-4"
+        onDragOver={(event) => event.preventDefault()}
+        onDrop={(event) => {
+          event.preventDefault();
+          const file = event.dataTransfer.files[0];
+          if (file) void loadFile(file);
+        }}
+      >
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            disabled={busy}
+            onClick={() => {
+              if (source === "demo") {
+                getEngine().stop();
+                setTransport("idle", "", "Loop stopped.");
+                return;
+              }
+              void run(
+                () => getEngine().playDemo(),
+                () => setTransport("demo", "", "Playing the built-in loop through the mixer."),
+              );
+            }}
+            className="inline-flex h-11 items-center gap-2 rounded-full bg-accent px-4 text-sm font-medium text-bg"
+          >
+            {source === "demo" ? <Pause className="size-4" /> : <Play className="size-4" />}
+            {source === "demo" ? "Stop loop" : "Play loop"}
+          </button>
+          <button
+            type="button"
+            disabled={busy}
+            onClick={() => fileRef.current?.click()}
+            className="inline-flex h-11 items-center gap-2 rounded-full border border-border px-4 text-sm"
+          >
+            <Upload className="size-4" />
+            {fileName || "Your track"}
+          </button>
+          <button
+            type="button"
+            disabled={busy}
+            onClick={() => {
+              if (source === "mic") {
+                getEngine().stop();
+                setTransport("idle", "", "Microphone off.");
+                return;
+              }
+              void run(
+                () => getEngine().playMic(),
+                () =>
+                  setTransport(
+                    "mic",
+                    "",
+                    "Microphone is live. Use headphones so the room does not feed back.",
+                  ),
+              );
+            }}
+            className={`inline-flex h-11 items-center gap-2 rounded-full border px-4 text-sm ${
+              source === "mic" ? "border-accent text-accent" : "border-border"
+            }`}
+          >
+            <Mic className="size-4" />
+            {source === "mic" ? "Mic on" : "Mic"}
+          </button>
+          {naming ? (
+            <form
+              className="flex h-11 items-center gap-2"
+              onSubmit={(event) => {
+                event.preventDefault();
+                saveCustom(draft);
+                setDraft("");
+                setNaming(false);
+              }}
+            >
+              <input
+                autoFocus
+                value={draft}
+                onChange={(event) => setDraft(event.target.value)}
+                placeholder="Preset name"
+                aria-label="Preset name"
+                className="h-11 w-36 rounded-full border border-border bg-bg px-3 text-sm outline-none focus:border-accent"
+              />
+              <button type="submit" className="h-11 rounded-full bg-fg px-3 text-sm text-bg">
+                Save
+              </button>
+            </form>
+          ) : (
+            <button
+              type="button"
+              onClick={() => setNaming(true)}
+              className="inline-flex h-11 items-center gap-2 rounded-full border border-border px-4 text-sm"
+            >
+              <Save className="size-4" />
+              Save preset
+            </button>
+          )}
+        </div>
+        <input
+          ref={fileRef}
+          type="file"
+          accept="audio/*"
+          className="sr-only"
+          onChange={(event) => {
+            const file = event.target.files?.[0];
+            if (file) void loadFile(file);
+            event.target.value = "";
+          }}
+        />
+        <p className="mt-3 text-sm text-muted">
+          Drop a song anywhere on this panel. The browser mix is only for what you play here.
+        </p>
+      </section>
+
+      <Fold
+        title="Bluetooth"
+        summary="Speaker, wired, and Bluetooth"
+        open={btOpen}
+        onToggle={toggleBt}
+      >
+        <div className="flex flex-col gap-4 lg:flex-row">
+          <div>
+            <div className="flex items-center gap-2">
+              <Bluetooth className="size-4 text-accent" />
+              <h2 className="text-base font-medium">Install on Android</h2>
+            </div>
+          <p className="mt-2 text-sm leading-relaxed text-muted">
+            The APK is the system equalizer. It stays in a notification and inserts the same 10 or 31 band
+            mixer, plus bass, clarity, width, and a limiter, on speaker, wired, and Bluetooth output —
+            including other apps.
+          </p>
+          <ol className="mt-3 list-decimal space-y-1.5 pl-5 text-sm leading-relaxed text-fg">
+            <li>Download SoundNote and open the file.</li>
+            <li>If Android asks, allow install from this source.</li>
+            <li>Turn it on and leave the notification up. That is the mixer staying attached.</li>
+            <li>Play anything. Reconnect Bluetooth after the first enable so the route picks up the effect.</li>
+          </ol>
+        </div>
+        <div className="flex flex-1 flex-col justify-between gap-3 rounded-xl bg-bg p-4 lg:max-w-sm">
+          <p className="text-sm leading-relaxed text-muted">
+            Some phones send Bluetooth audio straight to the headset chip and skip every app’s EQ. If a
+            headset ignores SoundNote, turn on Developer options, then Disable Bluetooth A2DP hardware offload,
+            and reconnect. After that, Bluetooth goes through the same mixer as the speaker.
+          </p>
+          <a
+            href="/soundnote.apk"
+            download="SoundNote.apk"
+            className="inline-flex h-12 items-center justify-center gap-2 rounded-full bg-accent px-4 text-sm font-medium text-bg"
+          >
+            <Download className="size-4" />
+            Download SoundNote APK
+          </a>
+        </div>
+        </div>
+      </Fold>
+
+      <Fold
+        title="Settings"
+        summary={`${look.look.name}${look.wallpaper ? " · wallpaper" : ""}`}
+        open={settingsOpen}
+        onToggle={toggleSettings}
+      >
+        <p className="text-sm text-muted">Colors and one wallpaper, saved on this device and restored on every load.</p>
+        <div className="mt-3 grid grid-cols-2 gap-2 sm:grid-cols-3">
+          {LOOKS.map((swatch) => (
+            <button
+              key={swatch.name}
+              type="button"
+              aria-pressed={look.look.name === swatch.name && look.look.accent === swatch.accent}
+              onClick={() => look.choose(swatch)}
+              className={`flex h-11 items-center gap-2 rounded-xl border px-2 text-sm ${
+                look.look.name === swatch.name && look.look.bg === swatch.bg
+                  ? "border-accent"
+                  : "border-border"
+              }`}
+            >
+              <span className="flex h-6 w-8 overflow-hidden rounded-md" aria-hidden>
+                <span className="h-full w-1/2" style={{ background: swatch.edge ?? swatch.bg }} />
+                <span className="h-full w-1/2" style={{ background: swatch.accent }} />
+              </span>
+              {swatch.name}
+            </button>
+          ))}
+        </div>
+        <div className="mt-4 grid grid-cols-2 gap-3 sm:grid-cols-4">
+          {(
+            [
+              ["bg", "Background"],
+              ["surface", "Cards"],
+              ["fg", "Text"],
+              ["accent", "Accent"],
+            ] as const
+          ).map(([key, label]) => (
+            <label key={key} className="block text-xs text-muted">
+              {label}
+              <input
+                type="color"
+                value={look.look[key]}
+                aria-label={label}
+                onChange={(event) => look.choose({ ...look.look, name: "Custom", [key]: event.target.value })}
+                className="mt-1 h-11 w-full cursor-pointer rounded-lg border border-border bg-bg"
+              />
+            </label>
+          ))}
+        </div>
+        <label className="mt-4 block text-xs text-muted">
+          Wallpaper show {look.veil}
+          <input
+            type="range"
+            min={0}
+            max={100}
+            value={look.veil}
+            aria-label="Wallpaper transparency"
+            onChange={(event) => look.setWallpaperShow(Number(event.target.value))}
+            className="mt-2 h-11 w-full accent-accent"
+          />
+          <span className="text-xs text-muted">0 hides the photo. 100 lets it show through.</span>
+        </label>
+        <label className="mt-4 block text-xs text-muted">
+          Panel transparency {look.panel}
+          <input
+            type="range"
+            min={0}
+            max={100}
+            value={look.panel}
+            aria-label="Panel transparency"
+            onChange={(event) => look.setPanelTransparency(Number(event.target.value))}
+            className="mt-2 h-11 w-full accent-accent"
+          />
+          <span className="text-xs text-muted">0 keeps panels solid. 100 lets the wallpaper through the cards.</span>
+        </label>
+        <div className="mt-4 flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={() => wallRef.current?.click()}
+            className="inline-flex h-11 items-center gap-2 rounded-full border border-border px-4 text-sm"
+          >
+            Wallpaper
+          </button>
+          {look.wallpaper && (
+            <button
+              type="button"
+              onClick={() => void look.clearWallpaper()}
+              className="h-11 rounded-full border border-border px-4 text-sm text-muted"
+            >
+              Remove wallpaper
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={() => look.choose(LOOKS[0]!)}
+            className="h-11 rounded-full px-4 text-sm text-muted"
+          >
+            Reset colors
+          </button>
+        </div>
+        <input
+          ref={wallRef}
+          type="file"
+          accept="image/*"
+          className="sr-only"
+          onChange={(event) => {
+            const file = event.target.files?.[0];
+            if (file) void look.pickWallpaper(file);
+            event.target.value = "";
+          }}
+        />
+      </Fold>
+    </main>
+  );
+
+  async function loadFile(file: File) {
+    await run(
+      () => getEngine().playFile(file),
+      () => setTransport("file", file.name, `Playing ${file.name}.`),
+    );
+  }
+}
+
+function useOpen(key: string, initial: boolean) {
+  const [open, setOpen] = useState(initial);
+  useEffect(() => {
+    try {
+      const raw = localStorage.getItem("soundnote-folds");
+      if (!raw) return;
+      const value = (JSON.parse(raw) as Record<string, boolean>)[key];
+      if (typeof value === "boolean") setOpen(value);
+    } catch {
+      /* ignore a bad cache */
+    }
+  }, [key]);
+  function toggle() {
+    setOpen((current) => {
+      const next = !current;
+      try {
+        const raw = localStorage.getItem("soundnote-folds");
+        const data = raw ? (JSON.parse(raw) as Record<string, boolean>) : {};
+        data[key] = next;
+        localStorage.setItem("soundnote-folds", JSON.stringify(data));
+      } catch {
+        /* ignore */
+      }
+      return next;
+    });
+  }
+  return [open, toggle] as const;
+}
+
+function Fold({
+  title,
+  summary,
+  open,
+  onToggle,
+  className,
+  children,
+}: {
+  title: string;
+  summary: string;
+  open: boolean;
+  onToggle: () => void;
+  className?: string;
+  children: ReactNode;
+}) {
+  return (
+    <section className={`rounded-2xl border border-border bg-surface ${className ?? ""}`}>
+      <button
+        type="button"
+        aria-expanded={open}
+        onClick={onToggle}
+        className="flex w-full items-center gap-2 px-4 py-3 text-left"
+      >
+        <ChevronRight className={`size-4 shrink-0 text-muted ${open ? "rotate-90" : ""}`} />
+        <span className="text-sm font-medium">{title}</span>
+        {!open && <span className="min-w-0 flex-1 truncate text-right text-xs text-muted">{summary}</span>}
+      </button>
+      {open ? <div className="flex flex-col gap-4 px-3 pb-4 sm:px-4">{children}</div> : null}
+    </section>
+  );
+}
