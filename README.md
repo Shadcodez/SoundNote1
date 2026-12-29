@@ -6,6 +6,25 @@ There is also a browser page with the same controls. That page previews the soun
 
 This project is not affiliated with any other equalizer.
 
+## Themes
+
+Phone-width view of each theme. Retrowave and Winter Sunrise include their wallpapers.
+
+<table>
+  <tr>
+    <td align="center"><img src="docs/themes/studio.jpg" alt="Studio" width="240"><br>Studio</td>
+    <td align="center"><img src="docs/themes/paper.jpg" alt="Paper" width="240"><br>Paper</td>
+    <td align="center"><img src="docs/themes/ink.jpg" alt="Ink" width="240"><br>Ink</td>
+    <td align="center"><img src="docs/themes/neon.jpg" alt="Neon" width="240"><br>Neon</td>
+  </tr>
+  <tr>
+    <td align="center"><img src="docs/themes/brass.jpg" alt="Brass" width="240"><br>Brass</td>
+    <td align="center"><img src="docs/themes/mint.jpg" alt="Mint" width="240"><br>Mint</td>
+    <td align="center"><img src="docs/themes/retrowave.jpg" alt="Retrowave" width="240"><br>Retrowave</td>
+    <td align="center"><img src="docs/themes/winter-sunrise.jpg" alt="Winter Sunrise" width="240"><br>Winter Sunrise</td>
+  </tr>
+</table>
+
 ## Features
 
 ### Phone, preferred path
