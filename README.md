@@ -8,7 +8,7 @@ This project is not affiliated with any other equalizer.
 
 ## Themes
 
-Phone-width view of each theme. Retrowave and Winter Sunrise include their wallpapers.
+Phone-width view of each theme. Retrowave and Winter Sunrise include their wallpapers. Install public/soundnote.apk for full theme customization.
 
 <table>
   <tr>
