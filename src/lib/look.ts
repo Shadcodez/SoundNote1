@@ -6,6 +6,12 @@ export type Look = {
   surface: string;
   fg: string;
   accent: string;
+  /** Title at the top. Falls back to fg. */
+  header?: string;
+  /** The line under the title. Falls back to a muted mix. */
+  sub?: string;
+  /** The status readout. Falls back to fg. */
+  info?: string;
   /** Optional neon edge. Used for borders when set. */
   edge?: string;
 };
@@ -46,6 +52,34 @@ function parseHex(hex: string): [number, number, number] {
     Number.parseInt(full.slice(2, 4), 16) || 0,
     Number.parseInt(full.slice(4, 6), 16) || 0,
   ];
+}
+
+export function headerColor(look: Look): string {
+  return look.header ?? look.fg;
+}
+
+export function subColor(look: Look): string {
+  return look.sub ?? mix(look.fg, look.bg, 0.45);
+}
+
+export function infoColor(look: Look): string {
+  return look.info ?? look.fg;
+}
+
+export function borderColor(look: Look): string {
+  return look.edge ?? mix(look.surface, look.fg, 0.22);
+}
+
+export function customLook(look: Look, patch: Partial<Look>): Look {
+  return {
+    ...look,
+    name: "Custom",
+    header: look.header ?? look.fg,
+    sub: look.sub ?? mix(look.fg, look.bg, 0.45),
+    info: look.info ?? look.fg,
+    edge: look.edge ?? mix(look.surface, look.fg, 0.22),
+    ...patch,
+  };
 }
 
 export function loadLook(): Look {

@@ -45,6 +45,7 @@ public final class MainActivity extends Activity implements EqEngine.Listener {
     private int BG = 0xFF101114;
     private int SURFACE = 0xFF1A1D22;
     private int FG = 0xFFF2EFE9;
+    private int INFO = 0xFFF2EFE9;
     private int MUTED = 0xFF9A9488;
     private int ACCENT = 0xFFE8A04A;
     private int EDGE = 0xFF2E333B;
@@ -90,8 +91,11 @@ public final class MainActivity extends Activity implements EqEngine.Listener {
         ACCENT = look.accent;
         int panelAlpha = 255 - Math.round(appearance.panels * 2.1f);
         SURFACE = (panelAlpha << 24) | (look.surface & 0x00FFFFFF);
-        EDGE = look.edge != 0 ? look.edge : Appearance.mix(look.surface, FG, 0.22f);
+        EDGE = appearance.textEdge();
         MUTED = Appearance.mix(FG, BG, 0.45f);
+        int header = appearance.textHeader();
+        int sub = appearance.textSub();
+        INFO = appearance.textInfo();
         getWindow().setStatusBarColor(BG);
         getWindow().setNavigationBarColor(BG);
 
@@ -103,9 +107,9 @@ public final class MainActivity extends Activity implements EqEngine.Listener {
         scroll.addView(root);
 
         readoutOpen = appearance.open(this, "readout", true);
-        TextView title = text("SoundNote", 22, FG, true);
-        TextView subtitle = text("Equalizer for everything this phone plays", 11, MUTED, false);
-        readoutView = text("Status", 10, FG, true);
+        TextView title = text("SoundNote", 22, header, true);
+        TextView subtitle = text("Equalizer for everything this phone plays", 11, sub, false);
+        readoutView = text("Status", 10, INFO, true);
         readoutView.setTypeface(Typeface.MONOSPACE, Typeface.BOLD);
         readoutView.setLineSpacing(0f, 1.05f);
         readoutView.setIncludeFontPadding(false);
@@ -788,7 +792,7 @@ public final class MainActivity extends Activity implements EqEngine.Listener {
             readoutView.setTextColor(ACCENT);
             return;
         }
-        readoutView.setTextColor(FG);
+        readoutView.setTextColor(INFO);
         if (!prefs.power || engine == null) {
             readoutView.setText("Preset     Off\nEQ         Off\nEffects    Off\nBluetooth  Off");
             return;
@@ -907,8 +911,9 @@ public final class MainActivity extends Activity implements EqEngine.Listener {
         body.addView(text("Custom colors", 13, FG, true));
         body.addView(colorRow("Background", 0));
         body.addView(colorRow("Cards", 1));
-        body.addView(colorRow("Text", 2));
-        body.addView(colorRow("Accent", 3));
+        body.addView(textBar());
+        body.addView(colorRow("Accent", 5));
+        body.addView(colorRow("Borders", 6));
 
         Button pick = button("Wallpaper");
         pick.setOnClickListener(v -> {
@@ -995,12 +1000,50 @@ public final class MainActivity extends Activity implements EqEngine.Listener {
         return row;
     }
 
+    private View textBar() {
+        LinearLayout row = row();
+        row.addView(text("Text", 14, FG, false));
+        row.addView(textSwatch("Header", 2));
+        row.addView(textSwatch("Sub", 3));
+        row.addView(textSwatch("Info", 4));
+        return row;
+    }
+
+    private View textSwatch(String label, int channel) {
+        LinearLayout col = column(4);
+        col.setGravity(Gravity.CENTER_HORIZONTAL);
+        Button swatch = new Button(this);
+        swatch.setText("");
+        swatch.setMinHeight(0);
+        swatch.setMinimumHeight(0);
+        swatch.setMinWidth(0);
+        swatch.setMinimumWidth(0);
+        swatch.setPadding(0, 0, 0, 0);
+        GradientDrawable chip = new GradientDrawable();
+        chip.setColor(colorChannel(channel));
+        chip.setCornerRadius(dp(8));
+        chip.setStroke(dp(1), EDGE);
+        swatch.setBackground(chip);
+        swatch.setOnClickListener(v -> editColor(label, channel));
+        LinearLayout.LayoutParams chipLp = new LinearLayout.LayoutParams(dp(44), dp(28));
+        col.addView(swatch, chipLp);
+        col.addView(text(label, 10, MUTED, false));
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        lp.leftMargin = dp(8);
+        col.setLayoutParams(lp);
+        return col;
+    }
+
     private int colorChannel(int channel) {
         Appearance.Look look = appearance.look();
         switch (channel) {
             case 0: return look.bg;
             case 1: return look.surface;
-            case 2: return look.fg;
+            case 2: return appearance.textHeader();
+            case 3: return appearance.textSub();
+            case 4: return appearance.textInfo();
+            case 6: return appearance.textEdge();
             default: return look.accent;
         }
     }
@@ -1049,8 +1092,14 @@ public final class MainActivity extends Activity implements EqEngine.Listener {
                 switch (channel) {
                     case 0: appearance.bgColor = color; break;
                     case 1: appearance.surfaceColor = color; break;
-                    case 2: appearance.fgColor = color; break;
-                    default: appearance.accentColor = color; break;
+                    case 2: appearance.headerColor = color; break;
+                    case 3: appearance.subColor = color; break;
+                    case 4: appearance.infoColor = color; break;
+                    case 5: appearance.accentColor = color; break;
+                    default:
+                        appearance.edgeColor = color;
+                        appearance.edgeOn = true;
+                        break;
                 }
                 appearance.custom = true;
                 appearance.save(this);

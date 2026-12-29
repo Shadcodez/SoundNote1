@@ -27,7 +27,7 @@ import {
 import { findAuto, loadAutoEq, parseAutoText, rememberAuto, searchAuto } from "@/lib/audio/autoeq";
 import { listeningPhon, preampDb } from "@/lib/audio/response";
 import { useEqStore, type OutputId } from "@/lib/audio/store";
-import { LOOKS, mix, useLook, withAlpha } from "@/lib/look";
+import { LOOKS, borderColor, customLook, headerColor, infoColor, mix, subColor, useLook, withAlpha } from "@/lib/look";
 
 const EFFECTS: { key: keyof Effects; label: string; hint: string }[] = [
   { key: "clarity", label: "Clarity", hint: "High shelf at 8 kHz" },
@@ -154,7 +154,7 @@ export function Console() {
     root.style.setProperty("--color-fg", look.look.fg);
     root.style.setProperty("--color-accent", look.look.accent);
     root.style.setProperty("--color-muted", mix(look.look.fg, look.look.bg, 0.45));
-    root.style.setProperty("--color-border", look.look.edge ?? mix(look.look.surface, look.look.fg, 0.22));
+    root.style.setProperty("--color-border", borderColor(look.look));
     document.body.style.backgroundColor = look.look.bg;
     document.body.style.color = look.look.fg;
     if (look.wallpaper) {
@@ -186,13 +186,18 @@ export function Console() {
             <span className="grid size-8 shrink-0 place-items-center rounded-lg bg-accent text-bg" aria-hidden>
               <Speaker className="size-4" />
             </span>
-            <h1 className="truncate text-lg font-semibold tracking-tight">SoundNote</h1>
+            <h1 className="truncate text-lg font-semibold tracking-tight" style={{ color: headerColor(look.look) }}>
+              SoundNote
+            </h1>
           </div>
-          <p className="text-[11px] leading-tight text-muted">Equalizer for everything this phone plays</p>
+          <p className="text-[11px] leading-tight" style={{ color: subColor(look.look) }}>
+            Equalizer for everything this phone plays
+          </p>
           <button
             type="button"
             onClick={toggleStatus}
-            className="mt-1 w-full whitespace-pre-line rounded-lg border border-border bg-surface px-1.5 py-1 text-left font-mono text-[10px] leading-tight font-semibold text-fg"
+            className="mt-1 w-full whitespace-pre-line rounded-lg border border-border bg-surface px-1.5 py-1 text-left font-mono text-[10px] leading-tight font-semibold"
+            style={statusOpen ? { color: infoColor(look.look) } : undefined}
           >
             {statusOpen ? previewStatus({ power, bypass, presetId, presetName: activePreset?.name, effects, output, autoName: autoOn ? autoName : "" }) : <span className="text-accent">Status</span>}
           </button>
@@ -765,21 +770,48 @@ export function Console() {
             [
               ["bg", "Background"],
               ["surface", "Cards"],
-              ["fg", "Text"],
               ["accent", "Accent"],
+              ["edge", "Borders"],
             ] as const
           ).map(([key, label]) => (
             <label key={key} className="block text-xs text-muted">
               {label}
               <input
                 type="color"
-                value={look.look[key]}
+                value={key === "edge" ? borderColor(look.look) : look.look[key]}
                 aria-label={label}
-                onChange={(event) => look.choose({ ...look.look, name: "Custom", [key]: event.target.value })}
+                onChange={(event) =>
+                  look.choose(customLook(look.look, { [key]: event.target.value }))
+                }
                 className="mt-1 h-11 w-full cursor-pointer rounded-lg border border-border bg-bg"
               />
             </label>
           ))}
+        </div>
+        <div className="mt-3">
+          <p className="text-xs text-muted">Text</p>
+          <div className="mt-1 grid grid-cols-3 gap-2">
+            {(
+              [
+                ["header", "Header", headerColor(look.look)],
+                ["sub", "Sub", subColor(look.look)],
+                ["info", "Info", infoColor(look.look)],
+              ] as const
+            ).map(([key, label, value]) => (
+              <label key={key} className="block text-xs text-muted">
+                {label}
+                <input
+                  type="color"
+                  value={value}
+                  aria-label={label}
+                  onChange={(event) =>
+                    look.choose(customLook(look.look, { [key]: event.target.value }))
+                  }
+                  className="mt-1 h-11 w-full cursor-pointer rounded-lg border border-border bg-bg"
+                />
+              </label>
+            ))}
+          </div>
         </div>
         <label className="mt-4 block text-xs text-muted">
           Wallpaper show {look.veil}
