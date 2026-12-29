@@ -151,12 +151,12 @@ export function Console() {
     root.style.setProperty("--color-bg", look.look.bg);
     root.style.setProperty("--color-surface", withAlpha(look.look.surface, panelAlpha));
     root.style.setProperty("--color-surface-2", withAlpha(mix(look.look.surface, look.look.fg, 0.14), panelAlpha));
-    root.style.setProperty("--color-fg", look.look.fg);
+    root.style.setProperty("--color-fg", headerColor(look.look));
     root.style.setProperty("--color-accent", look.look.accent);
-    root.style.setProperty("--color-muted", mix(look.look.fg, look.look.bg, 0.45));
+    root.style.setProperty("--color-muted", subColor(look.look));
     root.style.setProperty("--color-border", borderColor(look.look));
     document.body.style.backgroundColor = look.look.bg;
-    document.body.style.color = look.look.fg;
+    document.body.style.color = headerColor(look.look);
     if (look.wallpaper) {
       const veil = withAlpha(look.look.bg, 1 - look.veil / 100);
       document.body.style.backgroundImage = `linear-gradient(${veil}, ${veil}), url(${look.wallpaper})`;
@@ -186,13 +186,9 @@ export function Console() {
             <span className="grid size-8 shrink-0 place-items-center rounded-lg bg-accent text-bg" aria-hidden>
               <Speaker className="size-4" />
             </span>
-            <h1 className="truncate text-lg font-semibold tracking-tight" style={{ color: headerColor(look.look) }}>
-              SoundNote
-            </h1>
+            <h1 className="truncate text-lg font-semibold tracking-tight text-fg">SoundNote</h1>
           </div>
-          <p className="text-[11px] leading-tight" style={{ color: subColor(look.look) }}>
-            Equalizer for everything this phone plays
-          </p>
+          <p className="text-[11px] leading-tight text-muted">Equalizer for everything this phone plays</p>
           <button
             type="button"
             onClick={toggleStatus}

@@ -87,14 +87,12 @@ public final class MainActivity extends Activity implements EqEngine.Listener {
         appearance = Appearance.load(this);
         Appearance.Look look = appearance.look();
         BG = look.bg;
-        FG = look.fg;
+        FG = appearance.textHeader();
         ACCENT = look.accent;
         int panelAlpha = 255 - Math.round(appearance.panels * 2.1f);
         SURFACE = (panelAlpha << 24) | (look.surface & 0x00FFFFFF);
         EDGE = appearance.textEdge();
-        MUTED = Appearance.mix(FG, BG, 0.45f);
-        int header = appearance.textHeader();
-        int sub = appearance.textSub();
+        MUTED = appearance.textSub();
         INFO = appearance.textInfo();
         getWindow().setStatusBarColor(BG);
         getWindow().setNavigationBarColor(BG);
@@ -107,8 +105,8 @@ public final class MainActivity extends Activity implements EqEngine.Listener {
         scroll.addView(root);
 
         readoutOpen = appearance.open(this, "readout", true);
-        TextView title = text("SoundNote", 22, header, true);
-        TextView subtitle = text("Equalizer for everything this phone plays", 11, sub, false);
+        TextView title = text("SoundNote", 22, FG, true);
+        TextView subtitle = text("Equalizer for everything this phone plays", 11, MUTED, false);
         readoutView = text("Status", 10, INFO, true);
         readoutView.setTypeface(Typeface.MONOSPACE, Typeface.BOLD);
         readoutView.setLineSpacing(0f, 1.05f);
