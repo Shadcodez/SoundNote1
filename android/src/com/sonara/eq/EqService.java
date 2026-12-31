@@ -132,7 +132,9 @@ public final class EqService extends Service implements EqEngine.Listener {
             live.loudRef,
             live.autoStack,
             live.fine,
-            live.btAuto
+            live.btAuto,
+            stored.autoStrength,
+            stored.signature
         );
         next.save(this);
         engine.update(next);

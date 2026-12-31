@@ -144,7 +144,7 @@ final class Profiles {
      * Peak of a unit impulse through the same filters, in dB.
      * A magnitude sweep misses the sample peak of a stacked shelf.
      */
-    static float samplePeakDb(float[] gains, float[] centers, float q, float bassDb, float clarityDb, AutoEq.Entry auto) {
+    static float samplePeakDb(float[] gains, float[] centers, float q, float bassDb, float clarityDb, AutoEq.Entry auto, int strength, String signature) {
         java.util.ArrayList<Biquad> chain = new java.util.ArrayList<>();
         if (Math.abs(bassDb) >= 0.02f) chain.add(lowShelf(80.0, bassDb));
         if (Math.abs(clarityDb) >= 0.02f) chain.add(highShelf(CLARITY_HZ, clarityDb));
@@ -153,24 +153,28 @@ final class Profiles {
             if (Math.abs(gains[i]) < 0.02f) continue;
             chain.add(peak(centers[i], q, gains[i]));
         }
-        if (auto != null && auto.graphicHz == null) {
-            if (Math.abs(auto.preamp) >= 0.02f) chain.add(pureGain(auto.preamp));
+        float scale = strength <= 0 ? 0f : Math.min(1f, strength / 100f);
+        if (auto != null && auto.graphicHz == null && scale > 0f) {
+            if (Math.abs(auto.preamp * scale) >= 0.02f) chain.add(pureGain(auto.preamp * scale));
             if (auto.filters != null) {
                 for (AutoEq.Filter filter : auto.filters) {
-                    if (Math.abs(filter.gain) < 0.02f) continue;
-                    if (filter.kind == AutoEq.LOW_SHELF) chain.add(lowShelf(filter.freq, filter.gain, filter.q));
-                    else if (filter.kind == AutoEq.HIGH_SHELF) chain.add(highShelf(filter.freq, filter.gain, filter.q));
-                    else chain.add(peak(filter.freq, filter.q, filter.gain));
+                    float gain = filter.gain * scale;
+                    if (Math.abs(gain) < 0.02f) continue;
+                    if (filter.kind == AutoEq.LOW_SHELF) chain.add(lowShelf(filter.freq, gain, filter.q));
+                    else if (filter.kind == AutoEq.HIGH_SHELF) chain.add(highShelf(filter.freq, gain, filter.q));
+                    else chain.add(peak(filter.freq, filter.q, gain));
                 }
             } else if (auto.gains != null) {
                 float[] hz = {31f, 62f, 125f, 250f, 500f, 1000f, 2000f, 4000f, 8000f, 16000f};
                 int bands = Math.min(hz.length, auto.gains.length);
                 for (int i = 0; i < bands; i++) {
-                    if (Math.abs(auto.gains[i]) < 0.02f) continue;
-                    chain.add(peak(hz[i], 1.41, auto.gains[i]));
+                    float gain = auto.gains[i] * scale;
+                    if (Math.abs(gain) < 0.02f) continue;
+                    chain.add(peak(hz[i], 1.41, gain));
                 }
             }
         }
+        addSignature(chain, signature);
         if (chain.isEmpty()) return 0f;
         float peak = 0f;
         for (int i = 0; i < 8192; i++) {
@@ -361,6 +365,53 @@ final class Profiles {
         return mag(b0, b1, b2, a0, b1, a2, freq);
     }
 
+    static final String[] SIGNATURES = {
+        "Reference", "Balanced", "Warm", "Vocal", "Detailed", "Deep Bass", "Smooth"
+    };
+
+    static String signatureName(String name) {
+        if (name == null) return "Reference";
+        for (String item : SIGNATURES) {
+            if (item.equalsIgnoreCase(name)) return item;
+        }
+        return "Reference";
+    }
+
+    /** A small tilt on top of a headphone correction. Reference is zero. */
+    static float signatureDb(float freq, String name) {
+        float[][] rows = signatureRows(signatureName(name));
+        if (rows == null) return 0f;
+        double mag = 1;
+        for (float[] row : rows) {
+            if (row[0] == 1f) mag *= shelfMag(freq, row[1], row[2], row[3], false);
+            else if (row[0] == 2f) mag *= shelfMag(freq, row[1], row[2], row[3], true);
+            else mag *= peakMag(freq, row[1], row[3], row[2]);
+        }
+        return (float) (20.0 * Math.log10(Math.max(mag, 1e-6)));
+    }
+
+    private static void addSignature(java.util.List<Biquad> chain, String name) {
+        float[][] rows = signatureRows(signatureName(name));
+        if (rows == null) return;
+        for (float[] row : rows) {
+            if (Math.abs(row[2]) < 0.02f) continue;
+            if (row[0] == 1f) chain.add(lowShelf(row[1], row[2], row[3]));
+            else if (row[0] == 2f) chain.add(highShelf(row[1], row[2], row[3]));
+            else chain.add(peak(row[1], row[3], row[2]));
+        }
+    }
+
+    /** kind, Hz, dB, Q. Kind 0 is a broad peak, 1 a low shelf, 2 a high shelf. */
+    private static float[][] signatureRows(String name) {
+        if ("Balanced".equals(name)) return new float[][] {{1f, 90f, 1f, 1f}, {0f, 6000f, -0.5f, 0.7f}};
+        if ("Warm".equals(name)) return new float[][] {{1f, 120f, 2f, 1f}, {0f, 300f, 0.5f, 0.7f}, {2f, 6000f, -1f, 1f}};
+        if ("Vocal".equals(name)) return new float[][] {{0f, 250f, -0.75f, 0.7f}, {0f, 1800f, 1.25f, 0.7f}, {0f, 3000f, 0.5f, 0.7f}};
+        if ("Detailed".equals(name)) return new float[][] {{0f, 3000f, 0.75f, 0.7f}, {2f, 8000f, 1f, 1f}};
+        if ("Deep Bass".equals(name)) return new float[][] {{1f, 70f, 3f, 1f}, {0f, 200f, -0.5f, 0.7f}};
+        if ("Smooth".equals(name)) return new float[][] {{0f, 3200f, -1f, 0.7f}, {0f, 6500f, -1.5f, 0.7f}, {2f, 10000f, -0.5f, 1f}};
+        return null;
+    }
+
     static double shelfAlpha(double sin, double amp, float q) {
         double slope = q > 0.05f ? q : 1;
         double inside = (amp + 1.0 / amp) * (1.0 / slope - 1.0) + 2.0;
@@ -369,11 +420,15 @@ final class Profiles {
     }
 
     private static double shelfMag(double freq, double f0, double gainDb, boolean high) {
+        return shelfMag(freq, f0, gainDb, 1f, high);
+    }
+
+    private static double shelfMag(double freq, double f0, double gainDb, float q, boolean high) {
         if (Math.abs(gainDb) < 0.02) return 1;
         double amp = Math.pow(10.0, gainDb / 40.0);
         double w0 = 2.0 * Math.PI * f0 / 48000.0;
         double cos = Math.cos(w0);
-        double alpha = shelfAlpha(Math.sin(w0), amp, 1);
+        double alpha = shelfAlpha(Math.sin(w0), amp, q);
         double two = 2.0 * Math.sqrt(amp) * alpha;
         double b0;
         double b1;

@@ -3,6 +3,7 @@ import { BANDS, type Effects } from "@/lib/audio/profiles";
 import { CLARITY_DB, CLARITY_HZ, loudnessDb, preampDb } from "@/lib/audio/response";
 import type { AutoProfile } from "@/lib/audio/autoeq";
 import { AUTO_HZ, graphicAt } from "@/lib/audio/autoeq";
+import { signatureShapes } from "@/lib/audio/signature";
 
 export type EngineSnapshot = {
   bands: number[];
@@ -15,6 +16,8 @@ export type EngineSnapshot = {
   auto?: AutoProfile | null;
   loudPhon?: number | null;
   faders?: boolean;
+  autoStrength?: number;
+  signature?: string;
 };
 
 function expandCurve(ratio: number, gateDb: number): Float32Array<ArrayBuffer> {
@@ -335,7 +338,7 @@ export class PreviewEngine {
       return next;
     });
     loudSum.connect(autoFilters[0]!);
-    const autoExtra = Array.from({ length: 12 }, () => {
+    const autoExtra = Array.from({ length: 15 }, () => {
       const filter = ctx.createBiquadFilter();
       filter.type = "peaking";
       filter.frequency.value = 1000;
@@ -508,6 +511,7 @@ export class PreviewEngine {
     const bassDb = (snapshot.effects.bass / 100) * 10;
     this.bass.gain.setTargetAtTime(bassDb, now, tau);
     this.clarity.gain.setTargetAtTime((snapshot.effects.clarity / 100) * CLARITY_DB, now, tau);
+    const strength = Math.max(0, Math.min(100, snapshot.autoStrength ?? 100));
     const cut = preampDb(
       snapshot.bands,
       snapshot.freqs,
@@ -519,6 +523,8 @@ export class PreviewEngine {
       hear ? snapshot.auto ?? null : null,
       hear ? snapshot.loudPhon ?? null : null,
       faders,
+      strength,
+      hear && snapshot.auto ? (snapshot.signature ?? "Reference") : null,
     );
     this.trim.gain.setTargetAtTime(10 ** (-cut / 20), now, tau);
 
@@ -530,14 +536,28 @@ export class PreviewEngine {
       ? AUTO_HZ.map((freq) => graphicAt(freq, profile.graphicHz ?? [], profile.graphicDb ?? []))
       : profile?.gains ?? [];
     const usePacked = Boolean(profile) && !(profile?.filters && profile.filters.length > 0);
-    this.autoPre.gain.setTargetAtTime(profile ? 10 ** (profile.preamp / 20) : 1, now, tau);
+    const scale = strength / 100;
+    this.autoPre.gain.setTargetAtTime(profile ? 10 ** ((profile.preamp * scale) / 20) : 1, now, tau);
     this.autoFilters.forEach((filter, index) => {
       filter.type = "peaking";
       filter.frequency.setTargetAtTime(AUTO_HZ[index] ?? 1000, now, tau);
       filter.Q.setTargetAtTime(1.41, now, tau);
-      filter.gain.setTargetAtTime(usePacked ? shaped[index] ?? 0 : 0, now, tau);
+      filter.gain.setTargetAtTime(usePacked ? (shaped[index] ?? 0) * scale : 0, now, tau);
     });
+    const shapes = active ? signatureShapes(snapshot.signature) : [];
     this.autoExtra.forEach((filter, index) => {
+      if (index >= 12) {
+        const shape = shapes[index - 12];
+        if (!shape) {
+          filter.gain.setTargetAtTime(0, now, tau);
+          return;
+        }
+        filter.type = shape.type === "ls" ? "lowshelf" : shape.type === "hs" ? "highshelf" : "peaking";
+        filter.frequency.setTargetAtTime(shape.freq, now, tau);
+        filter.Q.setTargetAtTime(shape.q || 0.707, now, tau);
+        filter.gain.setTargetAtTime(shape.gain, now, tau);
+        return;
+      }
       const spec = profile?.filters?.[index];
       if (!spec) {
         filter.gain.setTargetAtTime(0, now, tau);
@@ -546,7 +566,7 @@ export class PreviewEngine {
       filter.type = spec.type === "ls" ? "lowshelf" : spec.type === "hs" ? "highshelf" : "peaking";
       filter.frequency.setTargetAtTime(spec.freq, now, tau);
       filter.Q.setTargetAtTime(spec.q || 0.707, now, tau);
-      filter.gain.setTargetAtTime(spec.gain, now, tau);
+      filter.gain.setTargetAtTime(spec.gain * scale, now, tau);
     });
 
     const loud = snapshot.loudPhon != null && hear;

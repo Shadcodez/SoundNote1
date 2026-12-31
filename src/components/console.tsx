@@ -26,6 +26,7 @@ import {
 } from "@/lib/audio/profiles";
 import { findAuto, loadAutoEq, parseAutoText, rememberAuto, searchAuto } from "@/lib/audio/autoeq";
 import { listeningPhon, preampDb } from "@/lib/audio/response";
+import { SIGNATURES } from "@/lib/audio/signature";
 import { useEqStore, type OutputId } from "@/lib/audio/store";
 import { LOOKS, borderColor, customLook, headerColor, infoColor, mix, subColor, useLook, withAlpha } from "@/lib/look";
 
@@ -62,7 +63,11 @@ export function Console() {
   const setOutput = useEqStore((s) => s.setOutput);
   const autoOn = useEqStore((s) => s.autoOn);
   const autoName = useEqStore((s) => s.autoName);
+  const autoStrength = useEqStore((s) => s.autoStrength);
+  const signature = useEqStore((s) => s.signature);
   const setAuto = useEqStore((s) => s.setAuto);
+  const setStrength = useEqStore((s) => s.setStrength);
+  const setSignature = useEqStore((s) => s.setSignature);
   const loudOn = useEqStore((s) => s.loudOn);
   const loudRef = useEqStore((s) => s.loudRef);
   const autoStack = useEqStore((s) => s.autoStack);
@@ -126,11 +131,15 @@ export function Console() {
       power,
       volume,
       bypass,
-      auto: autoOn ? findAuto(autoName) : null,
+      auto: autoOn
+        ? (findAuto(autoName) ?? { name: autoName, preamp: 0, gains: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0] })
+        : null,
       loudPhon: loudOn ? listeningPhon(volume, loudRef) : null,
       faders: !(autoOn && !autoStack),
+      autoStrength,
+      signature: autoOn ? signature : "Reference",
     });
-  }, [bands, effects, power, volume, bypass, bandCount, autoOn, autoName, catalogReady, loudOn, loudRef, autoStack]);
+  }, [bands, effects, power, volume, bypass, bandCount, autoOn, autoName, catalogReady, loudOn, loudRef, autoStack, autoStrength, signature]);
 
   async function run(task: () => Promise<void>, next: () => void) {
     setBusy(true);
@@ -168,10 +177,26 @@ export function Console() {
     }
   }, [look.look, look.wallpaper, look.veil, look.panel]);
 
-  const correction = autoOn ? findAuto(autoName) : null;
+  const correction = autoOn
+    ? (findAuto(autoName) ?? { name: autoName, preamp: 0, gains: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0] })
+    : null;
   const phon = loudOn ? listeningPhon(volume, loudRef) : null;
   const faders = !(autoOn && !autoStack);
-  const head = preampDb(bands, freqsFor(bandCount), qFor(bandCount), effects.bass, effects.clarity, 48000, effects.punch, correction, phon, faders);
+  const tilt = autoOn ? signature : null;
+  const head = preampDb(
+    bands,
+    freqsFor(bandCount),
+    qFor(bandCount),
+    effects.bass,
+    effects.clarity,
+    48000,
+    effects.punch,
+    correction,
+    phon,
+    faders,
+    autoStrength,
+    tilt,
+  );
   const playing = source === "demo" || source === "file" || source === "mic" || source === "tone";
   const activePreset =
     BUILTIN_PRESETS.find((preset) => preset.id === presetId) ?? custom.find((preset) => preset.id === presetId);
@@ -288,7 +313,7 @@ export function Console() {
           <p className="truncate text-sm text-fg">{bypass || !power ? "Bypassed" : message}</p>
         </div>
         <div className="h-44 sm:h-56">
-          <Stage bands={faders ? bands : bands.map(() => 0)} centers={freqsFor(bandCount)} q={qFor(bandCount)} bass={effects.bass} clarity={effects.clarity} live={playing && power && !bypass} auto={correction} loudPhon={phon} faders={faders} />
+          <Stage bands={faders ? bands : bands.map(() => 0)} centers={freqsFor(bandCount)} q={qFor(bandCount)} bass={effects.bass} clarity={effects.clarity} live={playing && power && !bypass} auto={correction} loudPhon={phon} faders={faders} strength={autoStrength} signature={signature} />
         </div>
       </section>
 
@@ -327,6 +352,36 @@ export function Console() {
           >
             {fine ? "Fine on" : "Fine"}
           </button>
+        </div>
+        <label className="mt-3 block text-xs text-fg">
+          Strength {autoStrength}
+          <input
+            type="range"
+            min={0}
+            max={100}
+            value={autoStrength}
+            aria-label="Correction strength"
+            onChange={(event) => setStrength(Number(event.target.value))}
+            className="mt-1 h-8 w-full accent-accent"
+          />
+        </label>
+        <div className="mt-2 grid grid-cols-3 gap-2">
+          {SIGNATURES.map((name) => (
+            <button
+              key={name}
+              type="button"
+              aria-pressed={signature === name}
+              onClick={() => setSignature(name)}
+              className={`h-9 rounded-full px-2 text-xs ${signature === name ? "bg-accent text-bg" : "border border-border text-fg"}`}
+            >
+              {name}
+            </button>
+          ))}
+        </div>
+        <p className="mt-2 text-xs text-muted">
+          Strength scales the headphone correction. 100 is the stored profile. A signature is a small tilt on top of it, and only while AutoEq is on. Reference adds nothing.
+        </p>
+        <div className="mt-3 flex flex-wrap items-center gap-2">
           <span className="inline-flex items-center gap-2 text-xs text-fg">
             Loudness
             <ThemeSwitch on={loudOn} label="Loudness" onClick={() => setLoud(!loudOn)} />

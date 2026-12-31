@@ -74,6 +74,8 @@ final class EqEngine {
     private float preampDb;
     private int lastVolume = -1;
     private float loudPhon = 80f;
+    private String cachedAuto = "\u0000";
+    private AutoEq.Entry cachedEntry;
 
     private final AudioDeviceCallback devices = new AudioDeviceCallback() {
         @Override
@@ -138,6 +140,8 @@ final class EqEngine {
     }
 
     void update(Prefs prefs) {
+        cachedAuto = "\u0000";
+        cachedEntry = null;
         current = prefs;
         if (!open) return;
         if (prefs.bypass) {
@@ -224,7 +228,7 @@ final class EqEngine {
             if (db > peak) peak = db;
         }
         float q = prefs.bandCount >= 31 ? 4.32f : 1.4f;
-        AutoEq.Entry auto = prefs.autoOn ? AutoEq.find(prefs.autoName) : null;
+        AutoEq.Entry auto = cached(prefs);
         float[] shaped = prefs.autoOn && !prefs.autoStack ? (prefs.bandCount >= 31 ? Z31 : Z10) : prefs.bands;
         float impulse = Profiles.samplePeakDb(
             shaped,
@@ -232,7 +236,9 @@ final class EqEngine {
             q,
             prefs.bass * 0.1f,
             prefs.clarity * Profiles.CLARITY_DB / 100f,
-            auto
+            auto,
+            prefs.autoStrength,
+            prefs.autoOn ? prefs.signature : "Reference"
         );
         if (impulse > peak) peak = impulse;
         if (auto != null && auto.filters != null) {
@@ -256,7 +262,7 @@ final class EqEngine {
         float[] out = new float[edges.length];
         float prev = 20f;
         int samples = prefs.fine ? 16 : 8;
-        AutoEq.Entry fineEntry = prefs.fine && prefs.autoOn ? AutoEq.find(prefs.autoName) : null;
+        AutoEq.Entry fineEntry = prefs.fine ? cached(prefs) : null;
         for (int i = 0; i < edges.length; i++) {
             float top = Math.min(edges[i], 20000f);
             if (top <= prev) {
@@ -290,11 +296,21 @@ final class EqEngine {
         float[] gains = prefs.autoOn && !prefs.autoStack ? (prefs.bandCount >= 31 ? Z31 : Z10) : prefs.bands;
         float db = Profiles.targetDb(freq, gains, Profiles.freqsFor(prefs.bandCount), q, bassDb, clarityDb);
         if (prefs.autoOn) {
-            AutoEq.Entry entry = AutoEq.find(prefs.autoName);
-            if (entry != null) db += AutoEq.addedDb(freq, entry);
+            AutoEq.Entry entry = cached(prefs);
+            if (entry != null) db += AutoEq.addedDb(freq, entry) * (prefs.autoStrength / 100f);
+            db += Profiles.signatureDb(freq, prefs.signature);
         }
         if (prefs.loudOn) db += Profiles.loudnessDb(freq, loudPhon, 80f);
         return db;
+    }
+
+    private AutoEq.Entry cached(Prefs prefs) {
+        if (!prefs.autoOn) return null;
+        String name = prefs.autoName == null ? "" : prefs.autoName;
+        if (name.equals(cachedAuto)) return cachedEntry;
+        cachedAuto = name;
+        cachedEntry = AutoEq.find(name);
+        return cachedEntry;
     }
 
     private boolean volumeMoved() {
@@ -600,6 +616,8 @@ final class EqEngine {
             String name = prefs.autoName;
             if (name.length() > 26) name = name.substring(0, 25) + "…";
             suffix += " · " + name;
+            if (prefs.autoStrength != 100) suffix += " · " + prefs.autoStrength + "%";
+            if (prefs.signature != null && !"Reference".equals(prefs.signature)) suffix += " · " + prefs.signature;
         }
         if (prefs.loudOn) {
             float add = Profiles.loudnessDb(80f, loudPhon, 80f);

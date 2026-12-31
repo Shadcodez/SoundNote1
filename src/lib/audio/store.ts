@@ -12,6 +12,7 @@ import {
   type Effects,
   type Profile,
 } from "@/lib/audio/profiles";
+import { signatureName } from "@/lib/audio/signature";
 
 const memoryStorage = {
   getItem: () => null,
@@ -29,6 +30,8 @@ type Curve = {
   presetId: string;
   autoOn?: boolean;
   autoName?: string;
+  autoStrength?: number;
+  signature?: string;
 };
 
 const initialBands = [...(BUILTIN_PRESETS[1]?.bands ?? [0, 0, 0, 0, 0, 0, 0, 0, 0, 0])];
@@ -41,8 +44,19 @@ function curveFrom(
   presetId: string,
   autoOn = false,
   autoName = "",
+  autoStrength = 100,
+  signature = "Reference",
 ): Curve {
-  return { bands: bands.slice(), bandCount, effects: { ...effects }, presetId, autoOn, autoName };
+  return {
+    bands: bands.slice(),
+    bandCount,
+    effects: { ...effects },
+    presetId,
+    autoOn,
+    autoName,
+    autoStrength,
+    signature,
+  };
 }
 
 function remember(current: EqState, patch: Partial<EqState>): Partial<EqState> {
@@ -52,11 +66,13 @@ function remember(current: EqState, patch: Partial<EqState>): Partial<EqState> {
   const presetId = patch.presetId ?? current.presetId;
   const autoOn = patch.autoOn ?? current.autoOn;
   const autoName = patch.autoName ?? current.autoName;
+  const autoStrength = patch.autoStrength ?? current.autoStrength;
+  const signature = patch.signature ?? current.signature;
   return {
     ...patch,
     outputs: {
       ...current.outputs,
-      [current.output]: curveFrom(bands, bandCount, effects, presetId, autoOn, autoName),
+      [current.output]: curveFrom(bands, bandCount, effects, presetId, autoOn, autoName, autoStrength, signature),
     },
   };
 }
@@ -73,6 +89,8 @@ type EqState = {
   outputs: Record<OutputId, Curve>;
   autoOn: boolean;
   autoName: string;
+  autoStrength: number;
+  signature: string;
   loudOn: boolean;
   loudRef: number;
   autoStack: boolean;
@@ -87,6 +105,8 @@ type EqState = {
   setBandCount: (count: BandCount) => void;
   setOutput: (output: OutputId) => void;
   setAuto: (autoOn: boolean, autoName?: string) => void;
+  setStrength: (autoStrength: number) => void;
+  setSignature: (signature: string) => void;
   setLoud: (loudOn: boolean, loudRef?: number) => void;
   setAutoStack: (autoStack: boolean) => void;
   setFine: (fine: boolean) => void;
@@ -130,6 +150,8 @@ export const useEqStore = create<EqState>()(
       output: "speaker",
       autoOn: false,
       autoName: "",
+      autoStrength: 100,
+      signature: "Reference",
       loudOn: false,
       loudRef: 100,
       autoStack: true,
@@ -170,7 +192,16 @@ export const useEqStore = create<EqState>()(
         if (output === get().output) return;
         const outputs = {
           ...get().outputs,
-          [get().output]: curveFrom(get().bands, get().bandCount, get().effects, get().presetId, get().autoOn, get().autoName),
+          [get().output]: curveFrom(
+            get().bands,
+            get().bandCount,
+            get().effects,
+            get().presetId,
+            get().autoOn,
+            get().autoName,
+            get().autoStrength,
+            get().signature,
+          ),
         };
         const next = outputs[output] ?? curveFrom(get().bands, get().bandCount, get().effects, get().presetId, false, "");
         set({
@@ -182,11 +213,20 @@ export const useEqStore = create<EqState>()(
           presetId: next.presetId,
           autoOn: next.autoOn ?? false,
           autoName: next.autoName ?? "",
+          autoStrength: next.autoStrength ?? 100,
+          signature: next.signature ?? "Reference",
           message: `${output === "speaker" ? "Speaker" : output === "wired" ? "Wired" : "Bluetooth"} curve loaded.`,
         });
       },
       setAuto: (autoOn, autoName) => {
         set(remember(get(), { autoOn, autoName: autoName ?? get().autoName }));
+      },
+      setStrength: (autoStrength) => {
+        const next = Math.max(0, Math.min(100, Math.round(autoStrength)));
+        set(remember(get(), { autoStrength: next }));
+      },
+      setSignature: (signature) => {
+        set(remember(get(), { signature: signatureName(signature) }));
       },
       setLoud: (loudOn, loudRef) => set({ loudOn, loudRef: Math.min(100, Math.max(40, Math.round(loudRef ?? get().loudRef))) }),
       setAutoStack: (autoStack) => set({ autoStack }),
@@ -260,6 +300,8 @@ export const useEqStore = create<EqState>()(
         outputs: state.outputs,
         autoOn: state.autoOn,
         autoName: state.autoName,
+        autoStrength: state.autoStrength,
+        signature: state.signature,
         loudOn: state.loudOn,
         loudRef: state.loudRef,
         autoStack: state.autoStack,

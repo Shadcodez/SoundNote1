@@ -23,8 +23,10 @@ final class Prefs {
     final boolean autoStack;
     final boolean fine;
     final boolean btAuto;
+    final int autoStrength;
+    final String signature;
 
-    Prefs(boolean power, boolean bypass, String preset, int bandCount, float[] bands, int clarity, int ambience, int punch, int width, int bass, boolean autoOn, String autoName, boolean loudOn, int loudRef, boolean autoStack, boolean fine, boolean btAuto) {
+    Prefs(boolean power, boolean bypass, String preset, int bandCount, float[] bands, int clarity, int ambience, int punch, int width, int bass, boolean autoOn, String autoName, boolean loudOn, int loudRef, boolean autoStack, boolean fine, boolean btAuto, int autoStrength, String signature) {
         this.power = power;
         this.bypass = bypass;
         this.preset = preset;
@@ -42,22 +44,28 @@ final class Prefs {
         this.autoStack = autoStack;
         this.fine = fine;
         this.btAuto = btAuto;
+        this.autoStrength = Math.max(0, Math.min(100, autoStrength));
+        this.signature = Profiles.signatureName(signature);
     }
 
     Prefs derive(boolean power, boolean bypass, String preset, int bandCount, float[] bands, int clarity, int ambience, int punch, int width, int bass) {
-        return new Prefs(power, bypass, preset, bandCount, bands, clarity, ambience, punch, width, bass, autoOn, autoName, loudOn, loudRef, autoStack, fine, btAuto);
+        return new Prefs(power, bypass, preset, bandCount, bands, clarity, ambience, punch, width, bass, autoOn, autoName, loudOn, loudRef, autoStack, fine, btAuto, autoStrength, signature);
     }
 
     Prefs withAuto(boolean on, String name) {
-        return new Prefs(power, bypass, preset, bandCount, bands, clarity, ambience, punch, width, bass, on, name == null ? "" : name, loudOn, loudRef, autoStack, fine, btAuto);
+        return new Prefs(power, bypass, preset, bandCount, bands, clarity, ambience, punch, width, bass, on, name == null ? "" : name, loudOn, loudRef, autoStack, fine, btAuto, autoStrength, signature);
     }
 
     Prefs withTune(boolean loudOn, int loudRef, boolean autoStack, boolean fine) {
-        return new Prefs(power, bypass, preset, bandCount, bands, clarity, ambience, punch, width, bass, autoOn, autoName, loudOn, loudRef, autoStack, fine, btAuto);
+        return new Prefs(power, bypass, preset, bandCount, bands, clarity, ambience, punch, width, bass, autoOn, autoName, loudOn, loudRef, autoStack, fine, btAuto, autoStrength, signature);
     }
 
     Prefs withBt(boolean btAuto) {
-        return new Prefs(power, bypass, preset, bandCount, bands, clarity, ambience, punch, width, bass, autoOn, autoName, loudOn, loudRef, autoStack, fine, btAuto);
+        return new Prefs(power, bypass, preset, bandCount, bands, clarity, ambience, punch, width, bass, autoOn, autoName, loudOn, loudRef, autoStack, fine, btAuto, autoStrength, signature);
+    }
+
+    Prefs withShape(int autoStrength, String signature) {
+        return new Prefs(power, bypass, preset, bandCount, bands, clarity, ambience, punch, width, bass, autoOn, autoName, loudOn, loudRef, autoStack, fine, btAuto, autoStrength, signature);
     }
 
     static String activeSlot = "speaker";
@@ -98,7 +106,9 @@ final class Prefs {
             p.getInt("loudRef", 100),
             p.getBoolean("autoStack", true),
             p.getBoolean("fine", false),
-            p.getBoolean("btAuto", true)
+            p.getBoolean("btAuto", true),
+            p.getInt("autoStrength", 100),
+            p.getString("signature", "Reference")
         );
     }
 
@@ -122,6 +132,8 @@ final class Prefs {
             .putBoolean("autoStack", autoStack)
             .putBoolean("fine", fine)
             .putBoolean("btAuto", btAuto)
+            .putInt("autoStrength", autoStrength)
+            .putString("signature", signature)
             .putBoolean("has." + activeSlot, true)
             .putString(activeSlot + ".preset", preset)
             .putInt(activeSlot + ".bandCount", bandCount)
@@ -133,6 +145,8 @@ final class Prefs {
             .putInt(activeSlot + ".bass", bass)
             .putBoolean(activeSlot + ".autoOn", autoOn)
             .putString(activeSlot + ".autoName", autoName)
+            .putInt(activeSlot + ".autoStrength", autoStrength)
+            .putString(activeSlot + ".signature", signature)
             .apply();
     }
 
@@ -160,7 +174,9 @@ final class Prefs {
             p.getInt("loudRef", 100),
             p.getBoolean("autoStack", true),
             p.getBoolean("fine", false),
-            p.getBoolean("btAuto", true)
+            p.getBoolean("btAuto", true),
+            p.getInt(slot + ".autoStrength", 100),
+            p.getString(slot + ".signature", "Reference")
         );
     }
 

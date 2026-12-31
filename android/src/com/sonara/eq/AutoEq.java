@@ -14,8 +14,10 @@ import java.io.InputStreamReader;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 
 /** Packed AutoEq profiles, plus corrections the user imports. Off until one is chosen. */
 final class AutoEq {
@@ -67,6 +69,7 @@ final class AutoEq {
 
     private static Entry[] packed = new Entry[0];
     private static Entry[] custom = new Entry[0];
+    private static Map<String, Entry> byName;
     private static boolean loaded;
 
     static void load(Context context) {
@@ -74,6 +77,7 @@ final class AutoEq {
         loaded = true;
         packed = readPacked(context);
         custom = readCustom(context);
+        reindex();
     }
 
     static int size() {
@@ -98,6 +102,8 @@ final class AutoEq {
 
     static Entry find(String name) {
         if (name == null || name.isEmpty()) return null;
+        Map<String, Entry> map = byName;
+        if (map != null) return map.get(name);
         for (Entry entry : custom) {
             if (entry.name.equals(name)) return entry;
         }
@@ -274,7 +280,19 @@ final class AutoEq {
             if (!old.name.equals(entry.name) && next.size() < 24) next.add(old);
         }
         custom = next.toArray(new Entry[0]);
+        reindex();
         writeCustom(context);
+    }
+
+    private static void reindex() {
+        HashMap<String, Entry> map = new HashMap<>();
+        for (Entry entry : packed) {
+            if (entry != null && entry.name != null) map.put(entry.name, entry);
+        }
+        for (Entry entry : custom) {
+            if (entry != null && entry.name != null) map.put(entry.name, entry);
+        }
+        byName = map;
     }
 
     private static final class Scored {

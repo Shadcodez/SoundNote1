@@ -21,6 +21,8 @@ public final class ResponseView extends View {
     private AutoEq.Entry autoEntry;
     private boolean useBands = true;
     private float loudPhon = -1f;
+    private int autoStrength = 100;
+    private String signature = "Reference";
 
     public ResponseView(Context context) {
         super(context);
@@ -53,10 +55,12 @@ public final class ResponseView extends View {
         invalidate();
     }
 
-    void setAuto(boolean on, AutoEq.Entry entry, float loudPhon) {
+    void setAuto(boolean on, AutoEq.Entry entry, float loudPhon, int strength, String signature) {
         this.autoOn = on;
         this.autoEntry = entry;
         this.loudPhon = loudPhon;
+        this.autoStrength = Math.max(0, Math.min(100, strength));
+        this.signature = signature == null ? "Reference" : signature;
         invalidate();
     }
 
@@ -91,7 +95,10 @@ public final class ResponseView extends View {
         float clarityDb = clarity * Profiles.CLARITY_DB / 100f;
         float[] gains = useBands ? bands : new float[bands.length];
         double db = Profiles.targetDb((float) freq, gains, centers, q, bassDb, clarityDb);
-        if (autoOn && autoEntry != null) db += AutoEq.addedDb((float) freq, autoEntry);
+        if (autoOn) {
+            if (autoEntry != null) db += AutoEq.addedDb((float) freq, autoEntry) * (autoStrength / 100.0);
+            db += Profiles.signatureDb((float) freq, signature);
+        }
         if (loudPhon >= 0f) db += Profiles.loudnessDb((float) freq, loudPhon, 80f);
         return db;
     }

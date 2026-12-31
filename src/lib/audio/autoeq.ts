@@ -22,6 +22,7 @@ export { AUTO_HZ };
 let list: AutoProfile[] | null = null;
 let custom: AutoProfile[] = [];
 let loading: Promise<AutoProfile[]> | null = null;
+let byName = new Map<string, AutoProfile>();
 const CUSTOM_KEY = "soundnote-auto-import";
 
 function readCustom(): AutoProfile[] {
@@ -43,6 +44,7 @@ export function loadAutoEq(): Promise<AutoProfile[]> {
     .then((buffer) => {
       custom = readCustom();
       list = [...custom, ...decode(buffer).filter((entry) => !custom.some((item) => item.name === entry.name))];
+      reindex();
       return list;
     })
     .catch(() => {
@@ -92,6 +94,9 @@ function allows(entry: AutoProfile, gate: string): boolean {
 
 export function findAuto(name: string): AutoProfile | null {
   if (!name) return null;
+  const indexed = byName.get(name);
+  if (indexed) return indexed;
+  if (byName.size > 0) return null;
   const mine = (custom.length ? custom : readCustom()).find((entry) => entry.name === name);
   if (mine) return mine;
   return list?.find((entry) => entry.name === name) ?? null;
@@ -101,6 +106,14 @@ export function rememberAuto(profile: AutoProfile): void {
   custom = [profile, ...readCustom().filter((entry) => entry.name !== profile.name)].slice(0, 24);
   if (typeof window !== "undefined") window.localStorage.setItem(CUSTOM_KEY, JSON.stringify(custom));
   if (list) list = [profile, ...list.filter((entry) => entry.name !== profile.name)];
+  reindex();
+}
+
+function reindex() {
+  const map = new Map<string, AutoProfile>();
+  for (const entry of list ?? []) map.set(entry.name, entry);
+  for (const entry of custom) map.set(entry.name, entry);
+  byName = map;
 }
 
 export function graphicAt(freq: number, hz: number[], db: number[]): number {

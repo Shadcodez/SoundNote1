@@ -1,5 +1,6 @@
 import type { AutoFilter, AutoProfile } from "@/lib/audio/autoeq";
 import { AUTO_HZ, graphicAt } from "@/lib/audio/autoeq";
+import { signatureDb, signatureShapes } from "@/lib/audio/signature";
 
 type Coeffs = { b0: number; b1: number; b2: number; a1: number; a2: number };
 
@@ -83,6 +84,8 @@ export function preampDb(
   auto: AutoProfile | null = null,
   loudPhon: number | null = null,
   faders = true,
+  strength = 100,
+  tilt: string | null = null,
 ): number {
   const n = 128;
   const freqs = Array.from({ length: n }, (_, i) => 20 * (20000 / 20) ** (i / (n - 1)));
@@ -90,10 +93,10 @@ export function preampDb(
   if (auto?.graphicHz) freqs.push(...auto.graphicHz);
   const post = Math.max(0, Math.min(100, punch)) / 100;
   let peak = 0;
-  for (const db of responseDb(freqs, bands, centers, q, bass, clarity, fs, auto, loudPhon, faders)) {
+  for (const db of responseDb(freqs, bands, centers, q, bass, clarity, fs, auto, loudPhon, faders, strength, tilt)) {
     if (db > peak) peak = db;
   }
-  const impulse = impulsePeak(faders ? bands : bands.map(() => 0), centers, q, bass, clarity, fs, auto);
+  const impulse = impulsePeak(faders ? bands : bands.map(() => 0), centers, q, bass, clarity, fs, auto, strength, tilt);
   if (impulse > peak) peak = impulse;
   peak += post;
   if (peak > 0.2) peak += 1;
@@ -111,21 +114,27 @@ export function responseDb(
   auto: AutoProfile | null = null,
   loudPhon: number | null = null,
   faders = true,
+  strength = 100,
+  tilt: string | null = null,
 ): number[] {
   const filters = centers.map((f0, i) => peaking(fs, f0, q, faders ? bands[i] ?? 0 : 0));
   const shelf = lowshelf(fs, 80, (bass / 100) * 10);
   const air = highshelf(fs, CLARITY_HZ, (clarity / 100) * CLARITY_DB);
   const { coeffs, gain } = autoChain(fs, auto);
+  const scale = Math.max(0, Math.min(100, strength)) / 100;
   return freqs.map((freq) => {
-    let mag = magnitude(shelf, freq, fs) * magnitude(air, freq, fs) * gain;
+    let mag = magnitude(shelf, freq, fs) * magnitude(air, freq, fs);
     for (const filter of filters) mag *= magnitude(filter, freq, fs);
-    if (auto?.graphicHz && auto.graphicDb) {
-      mag *= 10 ** (graphicAt(freq, auto.graphicHz, auto.graphicDb) / 20);
-    } else {
-      for (const filter of coeffs) mag *= magnitude(filter, freq, fs);
+    let autoDb = 0;
+    if (auto) {
+      let autoMag = gain;
+      if (auto.graphicHz && auto.graphicDb) autoMag *= 10 ** (graphicAt(freq, auto.graphicHz, auto.graphicDb) / 20);
+      else for (const filter of coeffs) autoMag *= magnitude(filter, freq, fs);
+      autoDb = 20 * Math.log10(Math.max(autoMag, 1e-6)) * scale;
     }
+    if (auto || tilt) autoDb += signatureDb(freq, tilt ?? "Reference");
     if (loudPhon != null) mag *= 10 ** (loudnessDb(freq, loudPhon, 80) / 20);
-    return 20 * Math.log10(Math.max(mag, 1e-6));
+    return 20 * Math.log10(Math.max(mag, 1e-6)) + autoDb;
   });
 }
 
@@ -197,18 +206,42 @@ function impulsePeak(
   clarity: number,
   fs: number,
   auto: AutoProfile | null,
+  strength = 100,
+  tilt: string | null = null,
 ): number {
   const coeffs = centers.map((f0, index) => peaking(fs, f0, q, bands[index] ?? 0));
   coeffs.unshift(highshelf(fs, CLARITY_HZ, (clarity / 100) * CLARITY_DB));
   coeffs.unshift(lowshelf(fs, 80, (bass / 100) * 10));
-  const extra = autoChain(fs, auto);
-  const chain = [...coeffs, ...extra.coeffs];
-  const active = chain.some((filter) => Math.abs(filter.b0 - 1) > 0.0001 || Math.abs(filter.b1) > 0.0001) || Math.abs(extra.gain - 1) > 0.001;
+  const scale = Math.max(0, Math.min(100, strength)) / 100;
+  let extraGain = 1;
+  const extra: Coeffs[] = [];
+  if (auto && scale > 0 && !auto.graphicHz) {
+    const chain = autoChain(fs, scaleProfile(auto, scale));
+    extra.push(...chain.coeffs);
+    extraGain = chain.gain;
+  } else if (auto && scale > 0 && auto.graphicHz) {
+    extraGain = 10 ** ((auto.preamp * scale) / 20);
+  }
+  if (auto || tilt) {
+    for (const shape of signatureShapes(tilt ?? "Reference")) {
+      extra.push(
+        shape.type === "ls"
+          ? lowshelf(fs, shape.freq, shape.gain, shape.q)
+          : shape.type === "hs"
+            ? highshelf(fs, shape.freq, shape.gain, shape.q)
+            : peaking(fs, shape.freq, shape.q, shape.gain),
+      );
+    }
+  }
+  const chain = [...coeffs, ...extra];
+  const active =
+    chain.some((filter) => Math.abs(filter.b0 - 1) > 0.0001 || Math.abs(filter.b1) > 0.0001) ||
+    Math.abs(extraGain - 1) > 0.001;
   if (!active) return 0;
   const state = chain.map(() => ({ x1: 0, x2: 0, y1: 0, y2: 0 }));
   let peak = 0;
   for (let n = 0; n < 8192; n++) {
-    let x = n === 0 ? extra.gain : 0;
+    let x = n === 0 ? extraGain : 0;
     for (let i = 0; i < chain.length; i++) {
       const c = chain[i];
       const s = state[i];
@@ -224,4 +257,13 @@ function impulsePeak(
     if (abs > peak) peak = abs;
   }
   return 20 * Math.log10(Math.max(peak, 1e-6));
+}
+
+function scaleProfile(auto: AutoProfile, scale: number): AutoProfile {
+  return {
+    ...auto,
+    preamp: auto.preamp * scale,
+    gains: auto.gains.map((gain) => gain * scale),
+    filters: auto.filters?.map((filter) => ({ ...filter, gain: filter.gain * scale })),
+  };
 }

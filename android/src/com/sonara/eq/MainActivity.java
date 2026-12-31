@@ -73,6 +73,9 @@ public final class MainActivity extends Activity implements EqEngine.Listener {
     private TextView loudLabel;
     private Button stackButton;
     private Button fineButton;
+    private TextView strengthLabel;
+    private SeekBar strengthBar;
+    private final java.util.ArrayList<Button> signatureButtons = new java.util.ArrayList<>();
     private Switch deviceSwitch;
     private TextView headsetView;
     private Button nameButton;
@@ -210,6 +213,51 @@ public final class MainActivity extends Activity implements EqEngine.Listener {
         tune.addView(spacer(8));
         tune.addView(fineButton, weight());
         autoCard.addView(tune);
+        strengthLabel = text("Strength 100", 13, FG, true);
+        autoCard.addView(strengthLabel);
+        strengthBar = new SeekBar(this);
+        strengthBar.setMax(100);
+        strengthBar.setProgress(100);
+        strengthBar.setProgressTintList(android.content.res.ColorStateList.valueOf(ACCENT));
+        strengthBar.setThumbTintList(android.content.res.ColorStateList.valueOf(ACCENT));
+        strengthBar.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
+            @Override public void onProgressChanged(SeekBar seekBar, int progress, boolean fromUser) {
+                strengthLabel.setText("Strength " + progress);
+                if (!fromUser || painting) return;
+                prefs = prefs.withShape(progress, prefs.signature);
+                store();
+            }
+            @Override public void onStartTrackingTouch(SeekBar seekBar) {}
+            @Override public void onStopTrackingTouch(SeekBar seekBar) { paint(); }
+        });
+        autoCard.addView(strengthBar);
+        autoCard.addView(text("Scales the headphone correction. 100 is the full profile. 0 leaves none of it.", 11, MUTED, false));
+        LinearLayout sigGrid = column(8);
+        LinearLayout sigRow = null;
+        for (int i = 0; i < Profiles.SIGNATURES.length; i++) {
+            if (i % 3 == 0) {
+                sigRow = row();
+                sigGrid.addView(sigRow);
+            }
+            String name = Profiles.SIGNATURES[i];
+            Button chip = button(name);
+            chip.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
+            chip.setPadding(dp(4), 0, dp(4), 0);
+            chip.setTag(name);
+            chip.setOnClickListener(v -> {
+                if (painting) return;
+                prefs = prefs.withShape(prefs.autoStrength, name);
+                store();
+                paint();
+            });
+            signatureButtons.add(chip);
+            LinearLayout.LayoutParams lp = weight();
+            lp.height = dp(44);
+            if (i % 3 != 0) lp.leftMargin = dp(8);
+            sigRow.addView(chip, lp);
+        }
+        autoCard.addView(sigGrid);
+        autoCard.addView(text("A signature is a small tilt on that correction. Reference adds nothing.", 11, MUTED, false));
         LinearLayout loudRow = row();
         loudRow.setGravity(Gravity.CENTER_VERTICAL);
         loudRow.addView(text("Loudness", 13, FG, true), weight());
@@ -478,11 +526,16 @@ public final class MainActivity extends Activity implements EqEngine.Listener {
         if (responseView != null) {
             responseView.setCurve(prefs.bands, Profiles.freqsFor(prefs.bandCount), prefs.bandCount >= 31 ? 4.32f : 1.4f, prefs.bass, prefs.clarity, !(prefs.autoOn && !prefs.autoStack));
             AutoEq.Entry correction = prefs.autoOn ? AutoEq.find(prefs.autoName) : null;
-            responseView.setAuto(correction != null, correction, prefs.loudOn ? listeningPhon() : -1f);
+            responseView.setAuto(prefs.autoOn, correction, prefs.loudOn ? listeningPhon() : -1f, prefs.autoStrength, prefs.signature);
         }
         if (autoSwitch != null) autoSwitch.setChecked(prefs.autoOn);
         if (autoNameView != null) {
             autoNameView.setText(!prefs.autoOn || prefs.autoName == null || prefs.autoName.isEmpty() ? "Off" : prefs.autoName);
+        }
+        if (strengthBar != null) strengthBar.setProgress(prefs.autoStrength);
+        if (strengthLabel != null) strengthLabel.setText("Strength " + prefs.autoStrength);
+        for (Button chip : signatureButtons) {
+            stylePrimary(chip, prefs.signature.equals(chip.getTag()));
         }
         if (loudSwitch != null) loudSwitch.setChecked(prefs.loudOn);
         if (loudBar != null) loudBar.setProgress(Math.max(0, Math.min(60, prefs.loudRef - 40)));
