@@ -87,8 +87,8 @@ final class AutoEq {
             double mag = Math.pow(10.0, entry.preamp / 20.0);
             for (Filter filter : entry.filters) {
                 if (Math.abs(filter.gain) < 0.02f) continue;
-                if (filter.kind == LOW_SHELF) mag *= shelf(freq, filter.freq, filter.gain, false);
-                else if (filter.kind == HIGH_SHELF) mag *= shelf(freq, filter.freq, filter.gain, true);
+                if (filter.kind == LOW_SHELF) mag *= shelf(freq, filter.freq, filter.gain, filter.q, false);
+                else if (filter.kind == HIGH_SHELF) mag *= shelf(freq, filter.freq, filter.gain, filter.q, true);
                 else mag *= peak(freq, filter.freq, filter.q, filter.gain);
             }
             return (float) (20.0 * Math.log10(Math.max(mag, 1e-6)));
@@ -582,12 +582,12 @@ final class AutoEq {
         return mag(b0, b1, b2, a0, b1, a2, freq);
     }
 
-    private static double shelf(double freq, double f0, double gainDb, boolean high) {
+    private static double shelf(double freq, double f0, double gainDb, float q, boolean high) {
         if (Math.abs(gainDb) < 0.02) return 1;
         double amp = Math.pow(10.0, gainDb / 40.0);
         double w0 = 2.0 * Math.PI * f0 / 48000.0;
         double cos = Math.cos(w0);
-        double alpha = Math.sin(w0) / (2.0 * 0.707);
+        double alpha = Profiles.shelfAlpha(Math.sin(w0), amp, q);
         double two = 2.0 * Math.sqrt(amp) * alpha;
         double b0;
         double b1;

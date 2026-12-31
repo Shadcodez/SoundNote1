@@ -18,12 +18,17 @@ function peaking(fs: number, f0: number, q: number, gainDb: number): Coeffs {
   return { b0: b0 / a0, b1: b1 / a0, b2: b2 / a0, a1: a1 / a0, a2: a2 / a0 };
 }
 
-function lowshelf(fs: number, f0: number, gainDb: number): Coeffs {
+function shelfAlpha(sin: number, A: number, q: number): number {
+  const slope = q > 0.05 ? q : 1;
+  const inside = (A + 1 / A) * (1 / slope - 1) + 2;
+  return (sin / 2) * Math.sqrt(Math.max(inside, 1e-6));
+}
+
+function lowshelf(fs: number, f0: number, gainDb: number, q = 1): Coeffs {
   const A = 10 ** (gainDb / 40);
   const w0 = (2 * Math.PI * f0) / fs;
   const cos = Math.cos(w0);
-  const sin = Math.sin(w0);
-  const alpha = sin / (2 * 0.707);
+  const alpha = shelfAlpha(Math.sin(w0), A, q);
   const two = 2 * Math.sqrt(A) * alpha;
   const b0 = A * (A + 1 - (A - 1) * cos + two);
   const b1 = 2 * A * (A - 1 - (A + 1) * cos);
@@ -34,12 +39,11 @@ function lowshelf(fs: number, f0: number, gainDb: number): Coeffs {
   return { b0: b0 / a0, b1: b1 / a0, b2: b2 / a0, a1: a1 / a0, a2: a2 / a0 };
 }
 
-function highshelf(fs: number, f0: number, gainDb: number): Coeffs {
+function highshelf(fs: number, f0: number, gainDb: number, q = 1): Coeffs {
   const A = 10 ** (gainDb / 40);
   const w0 = (2 * Math.PI * f0) / fs;
   const cos = Math.cos(w0);
-  const sin = Math.sin(w0);
-  const alpha = sin / (2 * 0.707);
+  const alpha = shelfAlpha(Math.sin(w0), A, q);
   const two = 2 * Math.sqrt(A) * alpha;
   const b0 = A * (A + 1 + (A - 1) * cos + two);
   const b1 = -2 * A * (A - 1 + (A + 1) * cos);
@@ -180,8 +184,8 @@ function autoChain(fs: number, auto: AutoProfile | null): { coeffs: Coeffs[]; ga
 }
 
 function coeffFor(fs: number, filter: AutoFilter): Coeffs {
-  if (filter.type === "ls") return lowshelf(fs, filter.freq, filter.gain);
-  if (filter.type === "hs") return highshelf(fs, filter.freq, filter.gain);
+  if (filter.type === "ls") return lowshelf(fs, filter.freq, filter.gain, filter.q);
+  if (filter.type === "hs") return highshelf(fs, filter.freq, filter.gain, filter.q);
   return peaking(fs, filter.freq, filter.q || 0.707, filter.gain);
 }
 

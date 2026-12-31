@@ -158,8 +158,8 @@ final class Profiles {
             if (auto.filters != null) {
                 for (AutoEq.Filter filter : auto.filters) {
                     if (Math.abs(filter.gain) < 0.02f) continue;
-                    if (filter.kind == AutoEq.LOW_SHELF) chain.add(lowShelf(filter.freq, filter.gain));
-                    else if (filter.kind == AutoEq.HIGH_SHELF) chain.add(highShelf(filter.freq, filter.gain));
+                    if (filter.kind == AutoEq.LOW_SHELF) chain.add(lowShelf(filter.freq, filter.gain, filter.q));
+                    else if (filter.kind == AutoEq.HIGH_SHELF) chain.add(highShelf(filter.freq, filter.gain, filter.q));
                     else chain.add(peak(filter.freq, filter.q, filter.gain));
                 }
             } else if (auto.gains != null) {
@@ -268,18 +268,26 @@ final class Profiles {
     }
 
     private static Biquad lowShelf(double f0, double gainDb) {
-        return shelf(f0, gainDb, false);
+        return shelf(f0, gainDb, 1, false);
     }
 
     private static Biquad highShelf(double f0, double gainDb) {
-        return shelf(f0, gainDb, true);
+        return shelf(f0, gainDb, 1, true);
     }
 
-    private static Biquad shelf(double f0, double gainDb, boolean high) {
+    private static Biquad lowShelf(double f0, double gainDb, float q) {
+        return shelf(f0, gainDb, q, false);
+    }
+
+    private static Biquad highShelf(double f0, double gainDb, float q) {
+        return shelf(f0, gainDb, q, true);
+    }
+
+    private static Biquad shelf(double f0, double gainDb, float q, boolean high) {
         double amp = Math.pow(10.0, gainDb / 40.0);
         double w0 = 2.0 * Math.PI * f0 / 48000.0;
         double cos = Math.cos(w0);
-        double alpha = Math.sin(w0) / (2.0 * 0.707);
+        double alpha = shelfAlpha(Math.sin(w0), amp, q);
         double two = 2.0 * Math.sqrt(amp) * alpha;
         double b0;
         double b1;
@@ -353,12 +361,19 @@ final class Profiles {
         return mag(b0, b1, b2, a0, b1, a2, freq);
     }
 
+    static double shelfAlpha(double sin, double amp, float q) {
+        double slope = q > 0.05f ? q : 1;
+        double inside = (amp + 1.0 / amp) * (1.0 / slope - 1.0) + 2.0;
+        if (inside < 1e-6) inside = 1e-6;
+        return sin / 2.0 * Math.sqrt(inside);
+    }
+
     private static double shelfMag(double freq, double f0, double gainDb, boolean high) {
         if (Math.abs(gainDb) < 0.02) return 1;
         double amp = Math.pow(10.0, gainDb / 40.0);
         double w0 = 2.0 * Math.PI * f0 / 48000.0;
         double cos = Math.cos(w0);
-        double alpha = Math.sin(w0) / (2.0 * 0.707);
+        double alpha = shelfAlpha(Math.sin(w0), amp, 1);
         double two = 2.0 * Math.sqrt(amp) * alpha;
         double b0;
         double b1;

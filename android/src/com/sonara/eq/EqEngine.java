@@ -50,8 +50,9 @@ final class EqEngine {
     private static final float[] MBC_EXPAND = {4.0f, 2.2f, 1.2f, 1f, 1f};
     /** Gate sits under the hit and above the tail. -90 means the band is idle. */
     private static final float[] MBC_GATE = {-18f, -24f, -36f, -90f, -90f};
-    private static final float[] MBC_ATTACK = {0.003f, 0.004f, 0.008f, 0.01f, 0.01f};
-    private static final float[] MBC_RELEASE = {0.055f, 0.07f, 0.09f, 0.1f, 0.1f};
+    /** Milliseconds. DynamicsProcessing rejects a seconds value here. */
+    private static final float[] MBC_ATTACK = {3f, 4f, 8f, 10f, 10f};
+    private static final float[] MBC_RELEASE = {55f, 70f, 90f, 100f, 100f};
 
     private final Context context;
     private final AudioManager audioManager;
@@ -204,7 +205,7 @@ final class EqEngine {
             float punch = prefs.punch / 100f;
             if (mbcActive) writeMbc(effect, punch);
             effect.setLimiterAllChannelsTo(new DynamicsProcessing.Limiter(
-                true, true, 0, 0.001f, 0.05f, 20f, -0.8f, 0f
+                true, true, 0, 1f, 50f, 20f, -0.8f, 0f
             ));
             effect.setEnabled(true);
             return true;

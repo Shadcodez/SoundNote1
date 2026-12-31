@@ -8,8 +8,7 @@ This project is not affiliated with any other equalizer.
 
 ## Themes
 
-Phone-width view of each theme. Retrowave and Winter Sunrise include their wallpapers. 
-- Install public/soundnote.apk for full theme customization.
+Phone-width view of each theme. Retrowave and Winter Sunrise include their wallpapers.
 
 <table>
   <tr>
@@ -38,7 +37,7 @@ Headroom is the higher of two checks: 128 points from 20 Hz to 20 kHz, and the p
 
 Punch is a five-band downward expander. Cutoffs are 150 Hz, 500 Hz, 1.6 kHz, 5 kHz, and 48 kHz. At full setting the expansion ratios are 4.0, 2.2, 1.2, 1, and 1, with gates at −18, −24, −36, −90, and −90 dB. Attack is 3, 4, 8, 10, and 10 ms. Release is 55, 70, 90, 100, and 100 ms. The first two bands also get +1 dB and +0.35 dB after expansion. Lower settings scale the ratios, gates, and post-gain toward unity.
 
-The limiter is on, link group 0, attack 1 ms, release 50 ms, ratio 20, threshold −0.8 dB, post-gain 0 dB.
+The limiter is on, link group 0, attack 1 ms, release 50 ms, ratio 20, threshold −0.8 dB, post-gain 0 dB. Android is given those times in milliseconds. A shelf in a headphone profile uses its own Q. Bass and Clarity stay at a slope of 1.
 
 Width is `Virtualizer`, strength `width × 10` on a scale of 0–1000, if the device reports that strength is supported. Ambience is `PresetReverb` on the same session: none, small room, medium room, large room, medium hall, large hall, stepped at 0, 20, 40, 60, and 80. If the phone rejects that effect, the slider does nothing.
 
