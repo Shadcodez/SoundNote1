@@ -26,6 +26,14 @@ export type Profile = {
   bandCount?: BandCount;
   effects: Effects;
   builtin?: boolean;
+  autoOn?: boolean;
+  autoName?: string;
+  autoStrength?: number;
+  signature?: string;
+  autoStack?: boolean;
+  fine?: boolean;
+  loudOn?: boolean;
+  loudRef?: number;
 };
 
 export const ZERO_EFFECTS: Effects = {

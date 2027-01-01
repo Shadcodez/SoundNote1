@@ -45,7 +45,7 @@ export function Fader({
         aria-valuenow={value}
         aria-valuetext={`${formatDb(value)} decibels`}
         aria-label={`${label} hertz`}
-        className="relative h-40 w-full touch-none rounded-full outline-none focus-visible:ring-2 focus-visible:ring-accent sm:h-52"
+        className="relative h-28 w-full touch-none rounded-full outline-none focus-visible:ring-2 focus-visible:ring-accent sm:h-36"
         onPointerDown={(event) => {
           event.currentTarget.setPointerCapture(event.pointerId);
           setDragging(true);

@@ -7,9 +7,7 @@ import {
   Pause,
   Play,
   RotateCcw,
-  Save,
   Speaker,
-  Trash2,
   Upload,
 } from "lucide-react";
 import { Fader } from "@/components/fader";
@@ -89,6 +87,7 @@ export function Console() {
 
   const [bypass, setBypass] = useState(false);
   const [naming, setNaming] = useState(false);
+  const [loadOpen, setLoadOpen] = useState(false);
   const [draft, setDraft] = useState("");
   const [busy, setBusy] = useState(false);
   const fileRef = useRef<HTMLInputElement>(null);
@@ -212,7 +211,7 @@ export function Console() {
   const bandHigh = bands.length ? Math.max(...bands) : 0;
 
   return (
-    <main className="mx-auto flex w-full max-w-6xl flex-col gap-4 px-4 py-4 sm:px-6 sm:py-8">
+    <main className="mx-auto flex w-full max-w-6xl flex-col gap-2 px-3 py-3 sm:px-6 sm:py-6">
       <header className="flex flex-col gap-2">
       <div className="flex items-start gap-2">
         <div className="min-w-0 flex-1">
@@ -289,21 +288,130 @@ export function Console() {
           </button>
         </div>
       </div>
-      {pins.length > 0 ? (
-        <div className="flex gap-1">
-          {pins.map((preset) => (
+      <div className="grid grid-cols-3 gap-1">
+        {[0, 1, 2].map((index) => {
+          const preset = pins[index];
+          return (
             <button
-              key={preset.id}
+              key={preset?.id ?? `recent-${index}`}
               type="button"
-              aria-pressed={presetId === preset.id}
-              onClick={() => applyPreset(preset.id)}
-              className={`h-8 min-w-0 flex-1 truncate rounded-full px-2 text-[11px] ${
-                presetId === preset.id ? "bg-accent text-bg" : "border border-border bg-surface text-fg"
+              disabled={!preset}
+              aria-pressed={preset ? presetId === preset.id : false}
+              onClick={() => preset && applyPreset(preset.id)}
+              className={`h-7 min-w-0 truncate rounded-full px-2 text-[11px] ${
+                preset && presetId === preset.id
+                  ? "bg-accent text-bg"
+                  : "border border-border bg-surface text-fg disabled:text-muted"
               }`}
             >
-              {preset.name}
+              {preset?.name ?? "—"}
             </button>
-          ))}
+          );
+        })}
+      </div>
+      <div className="flex gap-1">
+        {naming ? (
+          <form
+            className="flex min-w-0 flex-1 gap-1"
+            onSubmit={(event) => {
+              event.preventDefault();
+              saveCustom(draft);
+              setDraft("");
+              setNaming(false);
+            }}
+          >
+            <input
+              autoFocus
+              value={draft}
+              onChange={(event) => setDraft(event.target.value)}
+              placeholder="Profile name"
+              aria-label="Profile name"
+              className="h-7 min-w-0 flex-1 rounded-full border border-border bg-bg px-3 text-[11px] outline-none focus:border-accent"
+            />
+            <button type="submit" className="h-7 rounded-full bg-fg px-3 text-[11px] text-bg">
+              Save
+            </button>
+          </form>
+        ) : (
+          <button
+            type="button"
+            onClick={() => setNaming(true)}
+            className="h-7 flex-1 rounded-full border border-border bg-surface text-[11px] text-fg"
+          >
+            Save
+          </button>
+        )}
+        <button
+          type="button"
+          aria-pressed={loadOpen}
+          onClick={() => setLoadOpen((open) => !open)}
+          className={`h-7 flex-1 rounded-full text-[11px] ${
+            loadOpen ? "bg-accent text-bg" : "border border-border bg-surface text-fg"
+          }`}
+        >
+          Load
+        </button>
+      </div>
+      {loadOpen ? (
+        <div className="rounded-xl border border-border bg-surface p-2">
+          {custom.length === 0 ? (
+            <p className="text-[11px] text-muted">Nothing saved yet.</p>
+          ) : (
+            <ul className="flex max-h-48 flex-col gap-1 overflow-auto">
+              {custom.map((preset) => (
+                <li key={preset.id} className="flex gap-1">
+                  <button
+                    type="button"
+                    aria-pressed={presetId === preset.id}
+                    onClick={() => {
+                      applyPreset(preset.id);
+                      setLoadOpen(false);
+                    }}
+                    className={`h-7 min-w-0 flex-1 truncate rounded-full px-2 text-[11px] ${
+                      presetId === preset.id ? "bg-accent text-bg" : "border border-border bg-bg text-fg"
+                    }`}
+                  >
+                    {preset.name}
+                  </button>
+                  <button
+                    type="button"
+                    aria-label={`Delete ${preset.name}`}
+                    onClick={() => deleteCustom(preset.id)}
+                    className="h-7 w-16 shrink-0 rounded-full border border-border text-[11px] text-muted"
+                  >
+                    Delete
+                  </button>
+                </li>
+              ))}
+            </ul>
+          )}
+          <div className="mt-2 flex gap-1">
+            <button
+              type="button"
+              onClick={() => {
+                const blob = new Blob([profilesDocument(custom)], { type: "application/json" });
+                const url = URL.createObjectURL(blob);
+                const link = document.createElement("a");
+                link.href = url;
+                link.download = "soundnote-profiles.json";
+                link.click();
+                URL.revokeObjectURL(url);
+              }}
+              className="inline-flex h-7 flex-1 items-center justify-center gap-1 rounded-full border border-border text-[11px] text-fg"
+            >
+              <Download className="size-3" />
+              To file
+            </button>
+            <button
+              type="button"
+              onClick={() => libRef.current?.click()}
+              className="inline-flex h-7 flex-1 items-center justify-center gap-1 rounded-full border border-border text-[11px] text-fg"
+            >
+              <Upload className="size-3" />
+              From file
+            </button>
+          </div>
+          <p className="mt-1 text-[10px] text-muted">From file adds profiles. It does not remove the ones already here.</p>
         </div>
       ) : null}
       </header>
@@ -339,7 +447,7 @@ export function Console() {
           </div>
           <p className="truncate text-sm text-fg">{bypass || !power ? "Bypassed" : message}</p>
         </div>
-        <div className="h-44 sm:h-56">
+        <div className="h-32 sm:h-40">
           <Stage bands={faders ? bands : bands.map(() => 0)} centers={freqsFor(bandCount)} q={qFor(bandCount)} bass={effects.bass} clarity={effects.clarity} live={playing && power && !bypass} auto={correction} loudPhon={phon} faders={faders} strength={autoStrength} signature={signature} />
         </div>
       </section>
@@ -392,21 +500,21 @@ export function Console() {
             className="mt-1 h-8 w-full accent-accent"
           />
         </label>
-        <div className="mt-2 grid grid-cols-3 gap-2">
+        <div className="mt-2 grid grid-cols-4 gap-1">
           {SIGNATURES.map((name) => (
             <button
               key={name}
               type="button"
               aria-pressed={signature === name}
               onClick={() => setSignature(name)}
-              className={`h-9 rounded-full px-2 text-xs ${signature === name ? "bg-accent text-bg" : "border border-border text-fg"}`}
+              className={`h-7 truncate rounded-full px-1 text-[11px] ${signature === name ? "bg-accent text-bg" : "border border-border text-fg"}`}
             >
               {name}
             </button>
           ))}
         </div>
-        <p className="mt-2 text-xs text-muted">
-          Strength scales the headphone correction. 100 is the stored profile. A signature is a small tilt on top of it, and only while AutoEq is on. Reference adds nothing.
+        <p className="mt-1 text-[11px] text-muted">
+          100 is the full correction. A signature tilts it, and only while AutoEq is on.
         </p>
         <div className="mt-3 flex flex-wrap items-center gap-2">
           <span className="inline-flex items-center gap-2 text-xs text-fg">
@@ -425,7 +533,7 @@ export function Console() {
             onChange={(event) => setLoud(loudOn, Number(event.target.value))}
             className="mt-1 h-8 w-full accent-accent"
           />
-          <span className="text-xs text-muted">Quieter than that adds bass and treble. 100 leaves full volume flat.</span>
+          <span className="text-[11px] text-muted">Quieter adds bass and treble.</span>
         </label>
         {autoOpen ? (
           <div className="mt-3">
@@ -523,71 +631,20 @@ export function Console() {
         open={presetsOpen}
         onToggle={togglePresets}
       >
-        <p className="mb-3 text-xs text-muted">
-          Choosing a built-in preset keeps the {bandCount}-band grid. A saved profile restores the sound you stored, including AutoEq. Import adds a file and does not remove profiles already here.
-        </p>
-        <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
+        <div className="grid grid-cols-4 gap-1">
           {BUILTIN_PRESETS.map((preset) => (
             <button
               key={preset.id}
               type="button"
               aria-pressed={presetId === preset.id}
               onClick={() => applyPreset(preset.id)}
-              className={`h-10 rounded-xl px-2 text-sm ${
+              className={`h-7 truncate rounded-full px-1 text-[11px] ${
                 presetId === preset.id ? "bg-accent text-bg" : "border border-border bg-bg text-fg"
               }`}
             >
               {preset.name}
             </button>
           ))}
-          {custom.map((preset) => (
-            <span key={preset.id} className="flex min-w-0">
-              <button
-                type="button"
-                aria-pressed={presetId === preset.id}
-                onClick={() => applyPreset(preset.id)}
-                className={`h-10 min-w-0 flex-1 truncate rounded-l-xl px-2 text-sm ${
-                  presetId === preset.id ? "bg-accent text-bg" : "border border-border bg-bg text-fg"
-                }`}
-              >
-                {preset.name}
-              </button>
-              <button
-                type="button"
-                aria-label={`Delete ${preset.name}`}
-                onClick={() => deleteCustom(preset.id)}
-                className="grid h-10 w-9 shrink-0 place-items-center rounded-r-xl border border-l-0 border-border bg-bg text-muted"
-              >
-                <Trash2 className="size-3.5" />
-              </button>
-            </span>
-          ))}
-        </div>
-        <div className="mt-3 flex flex-wrap gap-2">
-          <button
-            type="button"
-            onClick={() => {
-              const blob = new Blob([profilesDocument(custom)], { type: "application/json" });
-              const url = URL.createObjectURL(blob);
-              const link = document.createElement("a");
-              link.href = url;
-              link.download = "soundnote-profiles.json";
-              link.click();
-              URL.revokeObjectURL(url);
-            }}
-            className="inline-flex h-8 items-center gap-1.5 rounded-full border border-border px-3 text-xs text-fg"
-          >
-            <Download className="size-3.5" />
-            Export
-          </button>
-          <button
-            type="button"
-            onClick={() => libRef.current?.click()}
-            className="inline-flex h-8 items-center gap-1.5 rounded-full border border-border px-3 text-xs text-fg"
-          >
-            <Upload className="size-3.5" />
-            Import
-          </button>
         </div>
         <input
           ref={libRef}
@@ -769,38 +826,6 @@ export function Console() {
             <Mic className="size-4" />
             {source === "mic" ? "Mic on" : "Mic"}
           </button>
-          {naming ? (
-            <form
-              className="flex h-11 items-center gap-2"
-              onSubmit={(event) => {
-                event.preventDefault();
-                saveCustom(draft);
-                setDraft("");
-                setNaming(false);
-              }}
-            >
-              <input
-                autoFocus
-                value={draft}
-                onChange={(event) => setDraft(event.target.value)}
-                placeholder="Preset name"
-                aria-label="Preset name"
-                className="h-11 w-36 rounded-full border border-border bg-bg px-3 text-sm outline-none focus:border-accent"
-              />
-              <button type="submit" className="h-11 rounded-full bg-fg px-3 text-sm text-bg">
-                Save
-              </button>
-            </form>
-          ) : (
-            <button
-              type="button"
-              onClick={() => setNaming(true)}
-              className="inline-flex h-11 items-center gap-2 rounded-full border border-border px-4 text-sm"
-            >
-              <Save className="size-4" />
-              Save profile
-            </button>
-          )}
         </div>
         <input
           ref={fileRef}
