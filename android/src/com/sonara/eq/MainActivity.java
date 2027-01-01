@@ -17,8 +17,10 @@ import android.os.Bundle;
 import android.os.PowerManager;
 import android.provider.Settings;
 import android.util.TypedValue;
+import android.text.TextUtils;
 import android.view.Gravity;
 import android.view.View;
+import android.view.ViewGroup;
 import android.text.Editable;
 import android.text.TextWatcher;
 import android.widget.ArrayAdapter;
@@ -35,12 +37,17 @@ import android.widget.TextView;
 import java.io.ByteArrayOutputStream;
 import java.io.FileOutputStream;
 import java.io.InputStream;
+import java.io.OutputStream;
+import java.nio.charset.StandardCharsets;
 
 public final class MainActivity extends Activity implements EqEngine.Listener {
     private static final int REQ_NOTIFICATIONS = 7;
     private static final int REQ_WALL = 41;
     private static final int REQ_IMPORT = 42;
     private static final int REQ_BT = 43;
+    private static final int REQ_LIB_IN = 44;
+    private static final int REQ_LIB_OUT = 45;
+    private static int heldScroll = -1;
 
     private int BG = 0xFF101114;
     private int SURFACE = 0xFF1A1D22;
@@ -81,6 +88,10 @@ public final class MainActivity extends Activity implements EqEngine.Listener {
     private Button nameButton;
     private final SeekBar[] effectBars = new SeekBar[5];
     private final java.util.ArrayList<Button> presetButtons = new java.util.ArrayList<>();
+    private final Button[] recentButtons = new Button[3];
+    private LinearLayout recentRow;
+    private LinearLayout savedHost;
+    private ScrollView scroll;
     private boolean painting;
 
     @Override
@@ -100,8 +111,9 @@ public final class MainActivity extends Activity implements EqEngine.Listener {
         getWindow().setStatusBarColor(BG);
         getWindow().setNavigationBarColor(BG);
 
-        ScrollView scroll = new ScrollView(this);
+        scroll = new ScrollView(this);
         scroll.setFillViewport(true);
+        scroll.setDescendantFocusability(ViewGroup.FOCUS_BLOCK_DESCENDANTS);
         scroll.setBackground(Appearance.background(this, BG, appearance.veil));
         LinearLayout root = column(16);
         root.setPadding(dp(20), dp(10), dp(20), dp(32));
@@ -134,23 +146,45 @@ public final class MainActivity extends Activity implements EqEngine.Listener {
             LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
         readoutLp.topMargin = dp(4);
         titles.addView(readout, readoutLp);
-        LinearLayout hero = row();
-        hero.setGravity(Gravity.CENTER_VERTICAL);
-        hero.addView(titles, weight());
-
-        LinearLayout stack = column(6);
+        LinearLayout hero = column(6);
+        hero.addView(titles);
+        LinearLayout actions = row();
         powerButton = button("On");
         bypassButton = button("Bypass");
         toneButton = button("Test tone");
         for (Button item : new Button[] {powerButton, bypassButton, toneButton}) {
-            item.setMinHeight(dp(34));
+            item.setMinHeight(dp(30));
+            item.setMinimumHeight(dp(30));
             item.setPadding(dp(4), 0, dp(4), 0);
-            item.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
-            stack.addView(item);
+            item.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11);
+            item.setSingleLine(true);
+            LinearLayout.LayoutParams lp = weight();
+            lp.height = dp(30);
+            if (item != powerButton) lp.leftMargin = dp(6);
+            actions.addView(item, lp);
         }
-        LinearLayout.LayoutParams stackLp = new LinearLayout.LayoutParams(dp(88), LinearLayout.LayoutParams.WRAP_CONTENT);
-        stackLp.leftMargin = dp(8);
-        hero.addView(stack, stackLp);
+        hero.addView(actions);
+        recentRow = row();
+        for (int i = 0; i < recentButtons.length; i++) {
+            Button chip = button("");
+            chip.setMinHeight(dp(30));
+            chip.setMinimumHeight(dp(30));
+            chip.setPadding(dp(6), 0, dp(6), 0);
+            chip.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11);
+            chip.setSingleLine(true);
+            chip.setEllipsize(TextUtils.TruncateAt.END);
+            chip.setOnClickListener(v -> {
+                Object tag = v.getTag();
+                if (tag instanceof String) applyRecent((String) tag);
+            });
+            recentButtons[i] = chip;
+            LinearLayout.LayoutParams lp = weight();
+            lp.height = dp(30);
+            if (i > 0) lp.leftMargin = dp(6);
+            recentRow.addView(chip, lp);
+        }
+        recentRow.setVisibility(View.GONE);
+        hero.addView(recentRow);
         root.addView(hero);
 
         LinearLayout status = card();
@@ -295,7 +329,7 @@ public final class MainActivity extends Activity implements EqEngine.Listener {
         autoCard.setLayoutParams(autoLp);
         root.addView(autoCard);
 
-        root.addView(fold("presets", "Presets", presetSummary(), true, presetRow()));
+        root.addView(fold("presets", "Presets", presetSummary(), true, presetBody()));
 
         LinearLayout eq = column(8);
         LinearLayout mode = row();
@@ -370,6 +404,43 @@ public final class MainActivity extends Activity implements EqEngine.Listener {
         setContentView(scroll);
         paint();
         maybeIntro();
+        int restoreScroll = savedInstanceState == null ? 0 : savedInstanceState.getInt("scrollY", 0);
+        if (heldScroll >= 0) {
+            restoreScroll = heldScroll;
+            heldScroll = -1;
+        }
+        if (restoreScroll > 0) {
+            int y = restoreScroll;
+            scroll.getViewTreeObserver().addOnGlobalLayoutListener(new android.view.ViewTreeObserver.OnGlobalLayoutListener() {
+                int tries;
+
+                @Override public void onGlobalLayout() {
+                    int max = 0;
+                    if (scroll.getChildCount() > 0) {
+                        max = Math.max(0, scroll.getChildAt(0).getHeight() - scroll.getHeight());
+                    }
+                    scroll.scrollTo(0, Math.min(y, Math.max(max, 0)));
+                    tries++;
+                    if (tries > 5 || scroll.getScrollY() >= y - 2 || (max > 0 && max >= y)) {
+                        scroll.getViewTreeObserver().removeOnGlobalLayoutListener(this);
+                    }
+                }
+            });
+        }
+    }
+
+    @Override
+    protected void onSaveInstanceState(Bundle out) {
+        super.onSaveInstanceState(out);
+        if (scroll != null) {
+            heldScroll = scroll.getScrollY();
+            out.putInt("scrollY", heldScroll);
+        }
+    }
+
+    private void reopen() {
+        if (scroll != null) heldScroll = scroll.getScrollY();
+        recreate();
     }
 
     @Override
@@ -403,7 +474,7 @@ public final class MainActivity extends Activity implements EqEngine.Listener {
                 Prefs next = Prefs.load(this);
                 boolean rebuild = next.bandCount != prefs.bandCount;
                 prefs = next;
-                if (rebuild) recreate();
+                if (rebuild) reopen();
                 else paint();
             } else {
                 paintStatus();
@@ -548,6 +619,8 @@ public final class MainActivity extends Activity implements EqEngine.Listener {
             fineButton.setText(prefs.fine ? "Fine on" : "Fine");
             stylePrimary(fineButton, prefs.fine);
         }
+        paintRecents();
+        syncSaved();
         painting = false;
         paintStatus();
         paintActions();
@@ -874,12 +947,65 @@ public final class MainActivity extends Activity implements EqEngine.Listener {
     }
 
     private void applyPreset(Profiles.Preset preset) {
-        if (preset.id.equals(prefs.preset) && !"flat".equals(preset.id)) preset = Profiles.byId("flat");
+        boolean toggleOff = preset.id.equals(prefs.preset) && !"flat".equals(preset.id);
+        if (toggleOff) {
+            applyPreset(Profiles.byId("flat"), false);
+            return;
+        }
+        applyPreset(preset, true);
+    }
+
+    private void applyPreset(Profiles.Preset preset, boolean remember) {
         int kept = prefs.bandCount;
         float[] bands = Profiles.resample(preset.bands, Profiles.BANDS_10, Profiles.freqsFor(kept));
         prefs = prefs.derive(prefs.power, false, preset.id, kept, bands, preset.clarity, preset.ambience, preset.punch, preset.width, preset.bass);
+        if (remember) Library.touch(this, preset.id);
         store();
         paint();
+    }
+
+    private void applySaved(Library.Snap snap) {
+        if (snap.id.equals(prefs.preset)) {
+            applyPreset(Profiles.byId("flat"), false);
+            return;
+        }
+        boolean rebuild = snap.bandCount != prefs.bandCount;
+        float[] bands = new float[snap.bands.length];
+        System.arraycopy(snap.bands, 0, bands, 0, bands.length);
+        prefs = new Prefs(
+            prefs.power,
+            false,
+            snap.id,
+            snap.bandCount,
+            bands,
+            snap.clarity,
+            snap.ambience,
+            snap.punch,
+            snap.width,
+            snap.bass,
+            snap.autoOn,
+            snap.autoName,
+            snap.loudOn,
+            snap.loudRef,
+            snap.autoStack,
+            snap.fine,
+            prefs.btAuto,
+            snap.autoStrength,
+            snap.signature
+        );
+        Library.touch(this, snap.id);
+        store();
+        if (rebuild) reopen();
+        else paint();
+    }
+
+    private void applyRecent(String id) {
+        Library.Snap saved = Library.find(this, id);
+        if (saved != null) {
+            applySaved(saved);
+            return;
+        }
+        if (Profiles.isBuiltin(id)) applyPreset(Profiles.byId(id));
     }
 
     private Prefs copy(boolean power, boolean bypass) {
@@ -951,7 +1077,7 @@ public final class MainActivity extends Activity implements EqEngine.Listener {
                     appearance.panels = 40;
                 }
                 appearance.save(this);
-                recreate();
+                reopen();
             });
             LinearLayout.LayoutParams lp = weight();
             lp.height = dp(52);
@@ -977,7 +1103,7 @@ public final class MainActivity extends Activity implements EqEngine.Listener {
             Button clear = button("Remove wallpaper");
             clear.setOnClickListener(v -> {
                 Appearance.clearWall(this);
-                recreate();
+                reopen();
             });
             body.addView(clear);
         }
@@ -996,7 +1122,7 @@ public final class MainActivity extends Activity implements EqEngine.Listener {
             }
             @Override public void onStartTrackingTouch(SeekBar seekBar) {}
             @Override public void onStopTrackingTouch(SeekBar seekBar) {
-                recreate();
+                reopen();
             }
         });
         body.addView(veilLabel);
@@ -1017,7 +1143,7 @@ public final class MainActivity extends Activity implements EqEngine.Listener {
             }
             @Override public void onStartTrackingTouch(SeekBar seekBar) {}
             @Override public void onStopTrackingTouch(SeekBar seekBar) {
-                recreate();
+                reopen();
             }
         });
         body.addView(panelLabel);
@@ -1028,7 +1154,7 @@ public final class MainActivity extends Activity implements EqEngine.Listener {
             appearance.theme = "Studio";
             appearance.custom = false;
             appearance.save(this);
-            recreate();
+            reopen();
         });
         body.addView(reset);
         return body;
@@ -1154,7 +1280,7 @@ public final class MainActivity extends Activity implements EqEngine.Listener {
                 }
                 appearance.custom = true;
                 appearance.save(this);
-                recreate();
+                reopen();
             })
             .show();
     }
@@ -1169,7 +1295,9 @@ public final class MainActivity extends Activity implements EqEngine.Listener {
     }
 
     private String presetSummary() {
-        return Profiles.byId(prefs.preset).name + " · " + prefs.bandCount + " band";
+        String saved = Library.nameOf(this, prefs.preset);
+        String name = saved != null ? saved : (Profiles.isBuiltin(prefs.preset) ? Profiles.byId(prefs.preset).name : "Custom");
+        return name + " · " + prefs.bandCount + " band";
     }
 
     private String eqSummary() {
@@ -1194,6 +1322,14 @@ public final class MainActivity extends Activity implements EqEngine.Listener {
     @Override
     protected void onActivityResult(int requestCode, int resultCode, Intent data) {
         super.onActivityResult(requestCode, resultCode, data);
+        if (requestCode == REQ_LIB_OUT && resultCode == RESULT_OK && data != null && data.getData() != null) {
+            writeLibrary(data.getData());
+            return;
+        }
+        if (requestCode == REQ_LIB_IN && resultCode == RESULT_OK && data != null && data.getData() != null) {
+            readLibrary(data.getData());
+            return;
+        }
         if (requestCode == REQ_IMPORT && resultCode == RESULT_OK && data != null && data.getData() != null) {
             readImport(data.getData());
             return;
@@ -1218,9 +1354,193 @@ public final class MainActivity extends Activity implements EqEngine.Listener {
             if (scaled != bitmap) scaled.recycle();
             bitmap.recycle();
             Appearance.markUserWall(this);
-            recreate();
+            reopen();
         } catch (Exception ignored) {
             if (detailView != null) detailView.setText("Could not save that wallpaper.");
+        }
+    }
+
+    private View presetBody() {
+        LinearLayout body = column(8);
+        body.addView(presetRow());
+        LinearLayout actions = row();
+        Button save = button("Save");
+        Button export = button("Export");
+        Button load = button("Import");
+        for (Button item : new Button[] {save, export, load}) {
+            item.setMinHeight(dp(36));
+            item.setMinimumHeight(dp(36));
+            item.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
+            item.setPadding(dp(6), 0, dp(6), 0);
+        }
+        save.setOnClickListener(v -> askSave());
+        export.setOnClickListener(v -> exportLibrary());
+        load.setOnClickListener(v -> importLibrary());
+        actions.addView(save, weight());
+        actions.addView(spacer(8));
+        actions.addView(export, weight());
+        actions.addView(spacer(8));
+        actions.addView(load, weight());
+        body.addView(actions);
+        body.addView(text("Export writes a file. Import adds those profiles and leaves the ones already on this phone.", 11, MUTED, false));
+        savedHost = column(8);
+        body.addView(savedHost);
+        return body;
+    }
+
+    private void askSave() {
+        EditText input = new EditText(this);
+        input.setSingleLine(true);
+        input.setHint("Profile name");
+        input.setTextColor(FG);
+        input.setHintTextColor(MUTED);
+        int pad = dp(16);
+        input.setPadding(pad, pad, pad, pad);
+        new AlertDialog.Builder(this)
+            .setTitle("Save profile")
+            .setView(input)
+            .setNegativeButton("Cancel", null)
+            .setPositiveButton("Save", (dialog, which) -> {
+                String name = input.getText().toString().trim();
+                if (name.isEmpty()) return;
+                Library.Snap snap = Library.capture(prefs, name);
+                Library.add(this, snap);
+                Library.touch(this, snap.id);
+                prefs = prefs.derive(prefs.power, prefs.bypass, snap.id, prefs.bandCount, prefs.bands, prefs.clarity, prefs.ambience, prefs.punch, prefs.width, prefs.bass);
+                store();
+                paint();
+            })
+            .show();
+    }
+
+    private void exportLibrary() {
+        if (Library.all(this).isEmpty()) {
+            android.widget.Toast.makeText(this, "Save a profile first.", android.widget.Toast.LENGTH_SHORT).show();
+            return;
+        }
+        Intent intent = new Intent(Intent.ACTION_CREATE_DOCUMENT);
+        intent.addCategory(Intent.CATEGORY_OPENABLE);
+        intent.setType("application/json");
+        intent.putExtra(Intent.EXTRA_TITLE, "soundnote-profiles.json");
+        startActivityForResult(intent, REQ_LIB_OUT);
+    }
+
+    private void importLibrary() {
+        Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+        intent.addCategory(Intent.CATEGORY_OPENABLE);
+        intent.setType("*/*");
+        startActivityForResult(intent, REQ_LIB_IN);
+    }
+
+    private void writeLibrary(Uri uri) {
+        try (OutputStream out = getContentResolver().openOutputStream(uri)) {
+            if (out == null) return;
+            out.write(Library.exportJson(this).getBytes(StandardCharsets.UTF_8));
+            android.widget.Toast.makeText(this, "Profiles exported.", android.widget.Toast.LENGTH_SHORT).show();
+        } catch (Exception ignored) {
+            android.widget.Toast.makeText(this, "Could not write that file.", android.widget.Toast.LENGTH_SHORT).show();
+        }
+    }
+
+    private void readLibrary(Uri uri) {
+        try (InputStream in = getContentResolver().openInputStream(uri)) {
+            if (in == null) return;
+            ByteArrayOutputStream raw = new ByteArrayOutputStream();
+            byte[] buf = new byte[4096];
+            int n;
+            while ((n = in.read(buf)) >= 0) raw.write(buf, 0, n);
+            int added = Library.importJson(this, raw.toString(StandardCharsets.UTF_8.name()));
+            if (added < 0) {
+                android.widget.Toast.makeText(this, "That file is not a SoundNote profile list.", android.widget.Toast.LENGTH_SHORT).show();
+                return;
+            }
+            paint();
+            android.widget.Toast.makeText(
+                this,
+                added == 0 ? "No new profiles in that file." : "Added " + added + ". Nothing already here was removed.",
+                android.widget.Toast.LENGTH_SHORT
+            ).show();
+        } catch (Exception ignored) {
+            android.widget.Toast.makeText(this, "Could not read that file.", android.widget.Toast.LENGTH_SHORT).show();
+        }
+    }
+
+    private void paintRecents() {
+        if (recentRow == null) return;
+        java.util.List<Library.Pin> pins = Library.recent(this);
+        recentRow.setVisibility(pins.isEmpty() ? View.GONE : View.VISIBLE);
+        for (int i = 0; i < recentButtons.length; i++) {
+            Button chip = recentButtons[i];
+            if (chip == null) continue;
+            if (i >= pins.size()) {
+                chip.setVisibility(View.GONE);
+                chip.setTag(null);
+                continue;
+            }
+            Library.Pin pin = pins.get(i);
+            chip.setVisibility(View.VISIBLE);
+            chip.setText(pin.name);
+            chip.setTag(pin.id);
+            stylePrimary(chip, pin.id.equals(prefs.preset));
+        }
+    }
+
+    private void syncSaved() {
+        if (savedHost == null) return;
+        java.util.List<Library.Snap> all = Library.all(this);
+        boolean same = savedHost.getChildCount() == all.size();
+        if (same) {
+            for (int i = 0; i < all.size(); i++) {
+                if (!all.get(i).id.equals(savedHost.getChildAt(i).getTag())) {
+                    same = false;
+                    break;
+                }
+            }
+        }
+        if (!same) fillSaved(all);
+        for (int i = 0; i < savedHost.getChildCount() && i < all.size(); i++) {
+            View row = savedHost.getChildAt(i);
+            if (!(row instanceof LinearLayout)) continue;
+            View chip = ((LinearLayout) row).getChildAt(0);
+            if (chip instanceof Button) stylePrimary((Button) chip, all.get(i).id.equals(prefs.preset));
+        }
+    }
+
+    private void fillSaved(java.util.List<Library.Snap> all) {
+        savedHost.removeAllViews();
+        for (Library.Snap snap : all) {
+            LinearLayout row = row();
+            row.setTag(snap.id);
+            Button chip = button(snap.name);
+            chip.setMinHeight(dp(36));
+            chip.setMinimumHeight(dp(36));
+            chip.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
+            chip.setPadding(dp(8), 0, dp(8), 0);
+            chip.setSingleLine(true);
+            chip.setEllipsize(TextUtils.TruncateAt.END);
+            chip.setTag(snap.id);
+            chip.setOnClickListener(v -> {
+                Library.Snap current = Library.find(this, snap.id);
+                if (current != null) applySaved(current);
+            });
+            Button delete = button("Delete");
+            delete.setMinHeight(dp(36));
+            delete.setMinimumHeight(dp(36));
+            delete.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11);
+            delete.setPadding(dp(6), 0, dp(6), 0);
+            delete.setOnClickListener(v -> {
+                Library.delete(this, snap.id);
+                if (snap.id.equals(prefs.preset)) {
+                    prefs = prefs.derive(prefs.power, prefs.bypass, "custom", prefs.bandCount, prefs.bands, prefs.clarity, prefs.ambience, prefs.punch, prefs.width, prefs.bass);
+                    store();
+                }
+                paint();
+            });
+            row.addView(chip, weight());
+            LinearLayout.LayoutParams deleteLp = new LinearLayout.LayoutParams(dp(76), dp(36));
+            deleteLp.leftMargin = dp(8);
+            row.addView(delete, deleteLp);
+            savedHost.addView(row);
         }
     }
 
@@ -1442,7 +1762,7 @@ public final class MainActivity extends Activity implements EqEngine.Listener {
         }
         prefs = prefs.derive(prefs.power, prefs.bypass, prefs.preset, count, bands, prefs.clarity, prefs.ambience, prefs.punch, prefs.width, prefs.bass);
         store();
-        recreate();
+        reopen();
     }
 
     private static String labelHz(float hz) {

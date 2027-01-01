@@ -13,6 +13,7 @@ import {
   type Profile,
 } from "@/lib/audio/profiles";
 import { signatureName } from "@/lib/audio/signature";
+import { mergeProfiles } from "@/lib/audio/library";
 
 const memoryStorage = {
   getItem: () => null,
@@ -95,6 +96,7 @@ type EqState = {
   loudRef: number;
   autoStack: boolean;
   fine: boolean;
+  recent: string[];
   source: SourceKind;
   fileName: string;
   message: string;
@@ -113,6 +115,7 @@ type EqState = {
   applyPreset: (id: string) => void;
   saveCustom: (name: string) => void;
   deleteCustom: (id: string) => void;
+  importProfiles: (incoming: Profile[]) => void;
   resetBands: () => void;
   setTransport: (source: SourceKind, fileName?: string, message?: string) => void;
 };
@@ -156,6 +159,7 @@ export const useEqStore = create<EqState>()(
       loudRef: 100,
       autoStack: true,
       fine: false,
+      recent: [],
       outputs: {
         speaker: curveFrom(initialBands, 10, initialEffects, "music"),
         wired: curveFrom(initialBands, 10, initialEffects, "music"),
@@ -232,38 +236,80 @@ export const useEqStore = create<EqState>()(
       setAutoStack: (autoStack) => set({ autoStack }),
       setFine: (fine) => set({ fine }),
       applyPreset: (id) => {
-        if (get().presetId === id && id !== "flat") id = "flat";
+        const toggleOff = get().presetId === id && id !== "flat";
+        const nextId = toggleOff ? "flat" : id;
         const preset =
-          BUILTIN_PRESETS.find((item) => item.id === id) ?? get().custom.find((item) => item.id === id);
+          BUILTIN_PRESETS.find((item) => item.id === nextId) ?? get().custom.find((item) => item.id === nextId);
         if (!preset) return;
-        const bandCount = get().bandCount;
+        const bandCount: BandCount =
+          !preset.builtin && (preset.bandCount === 31 || preset.bandCount === 10) ? preset.bandCount : get().bandCount;
         const bands = fitBands(preset, bandCount);
-        set(
-          remember(get(), {
-            bands,
-            bandCount,
-            effects: { ...preset.effects },
-            presetId: preset.id,
-            message: `${preset.name} is on the ${bandCount}-band mixer.`,
-          }),
-        );
+        const recent = toggleOff
+          ? get().recent
+          : [preset.id, ...get().recent.filter((item) => item !== preset.id)].slice(0, 3);
+        const patch: Partial<EqState> = {
+          bands,
+          bandCount,
+          effects: { ...preset.effects },
+          presetId: preset.id,
+          recent,
+          message: `${preset.name} is on the ${bandCount}-band mixer.`,
+        };
+        if (preset.autoOn != null) {
+          patch.autoOn = preset.autoOn;
+          patch.autoName = preset.autoName ?? "";
+          patch.autoStrength = preset.autoStrength ?? 100;
+          patch.signature = signatureName(preset.signature);
+          patch.autoStack = preset.autoStack ?? get().autoStack;
+          patch.fine = preset.fine ?? get().fine;
+        }
+        if (preset.loudOn != null) {
+          patch.loudOn = preset.loudOn;
+          patch.loudRef = Math.min(100, Math.max(40, Math.round(preset.loudRef ?? get().loudRef)));
+        }
+        set(remember(get(), patch));
       },
       saveCustom: (name) => {
         const trimmed = name.trim().slice(0, 28);
         if (!trimmed) return;
+        const state = get();
         const profile: Profile = {
           id: `mine-${Date.now()}`,
           name: trimmed,
-          bands: get().bands.slice(),
-          bandCount: get().bandCount,
-          effects: { ...get().effects },
+          bands: state.bands.slice(),
+          bandCount: state.bandCount,
+          effects: { ...state.effects },
+          autoOn: state.autoOn,
+          autoName: state.autoName,
+          autoStrength: state.autoStrength,
+          signature: state.signature,
+          autoStack: state.autoStack,
+          fine: state.fine,
+          loudOn: state.loudOn,
+          loudRef: state.loudRef,
         };
-        set(remember(get(), { custom: [profile, ...get().custom].slice(0, 12), presetId: profile.id }));
+        set(
+          remember(state, {
+            custom: [profile, ...state.custom.filter((item) => item.id !== profile.id)].slice(0, 40),
+            presetId: profile.id,
+            recent: [profile.id, ...state.recent.filter((item) => item !== profile.id)].slice(0, 3),
+            message: `Saved ${trimmed}.`,
+          }),
+        );
       },
       deleteCustom: (id) => {
         set({
           custom: get().custom.filter((item) => item.id !== id),
           presetId: get().presetId === id ? "custom" : get().presetId,
+          recent: get().recent.filter((item) => item !== id),
+        });
+      },
+      importProfiles: (incoming) => {
+        const custom = mergeProfiles(get().custom, incoming);
+        const added = custom.length - get().custom.length;
+        set({
+          custom,
+          message: added > 0 ? `Added ${added}. Profiles already here were left in place.` : "That file had no new profiles.",
         });
       },
       resetBands: () => {
@@ -306,6 +352,7 @@ export const useEqStore = create<EqState>()(
         loudRef: state.loudRef,
         autoStack: state.autoStack,
         fine: state.fine,
+        recent: state.recent,
       }),
     },
   ),

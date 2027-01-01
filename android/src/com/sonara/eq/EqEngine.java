@@ -597,6 +597,8 @@ final class EqEngine {
         if (prefs == null || !prefs.power || prefs.bypass) return "Off";
         if (prefs.preset == null || "custom".equals(prefs.preset)) return "Custom";
         if ("flat".equals(prefs.preset)) return "Flat";
+        String saved = Library.nameOf(context, prefs.preset);
+        if (saved != null) return saved;
         Profiles.Preset preset = Profiles.byId(prefs.preset);
         if (!preset.id.equals(prefs.preset)) return "Custom";
         return preset.name;

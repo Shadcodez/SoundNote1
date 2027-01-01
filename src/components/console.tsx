@@ -25,6 +25,7 @@ import {
   type Effects,
 } from "@/lib/audio/profiles";
 import { findAuto, loadAutoEq, parseAutoText, rememberAuto, searchAuto } from "@/lib/audio/autoeq";
+import { parseProfiles, profilesDocument } from "@/lib/audio/library";
 import { listeningPhon, preampDb } from "@/lib/audio/response";
 import { SIGNATURES } from "@/lib/audio/signature";
 import { useEqStore, type OutputId } from "@/lib/audio/store";
@@ -75,6 +76,8 @@ export function Console() {
   const setLoud = useEqStore((s) => s.setLoud);
   const setAutoStack = useEqStore((s) => s.setAutoStack);
   const setFine = useEqStore((s) => s.setFine);
+  const recent = useEqStore((s) => s.recent);
+  const importProfiles = useEqStore((s) => s.importProfiles);
   const [intro, setIntro] = useState(false);
   const [autoOpen, setAutoOpen] = useState(false);
   const [autoQuery, setAutoQuery] = useState("");
@@ -89,6 +92,7 @@ export function Console() {
   const [draft, setDraft] = useState("");
   const [busy, setBusy] = useState(false);
   const fileRef = useRef<HTMLInputElement>(null);
+  const libRef = useRef<HTMLInputElement>(null);
   const wallRef = useRef<HTMLInputElement>(null);
   const look = useLook();
   const [presetsOpen, togglePresets] = useOpen("presets", true);
@@ -200,12 +204,17 @@ export function Console() {
   const playing = source === "demo" || source === "file" || source === "mic" || source === "tone";
   const activePreset =
     BUILTIN_PRESETS.find((preset) => preset.id === presetId) ?? custom.find((preset) => preset.id === presetId);
+  const pins = recent
+    .map((id) => BUILTIN_PRESETS.find((preset) => preset.id === id) ?? custom.find((preset) => preset.id === id))
+    .filter((preset): preset is NonNullable<typeof preset> => Boolean(preset))
+    .slice(0, 3);
   const bandLow = bands.length ? Math.min(...bands) : 0;
   const bandHigh = bands.length ? Math.max(...bands) : 0;
 
   return (
     <main className="mx-auto flex w-full max-w-6xl flex-col gap-4 px-4 py-4 sm:px-6 sm:py-8">
-      <header className="flex items-center gap-3">
+      <header className="flex flex-col gap-2">
+      <div className="flex items-start gap-2">
         <div className="min-w-0 flex-1">
           <div className="flex items-center gap-2">
             <span className="grid size-8 shrink-0 place-items-center rounded-lg bg-accent text-bg" aria-hidden>
@@ -238,12 +247,12 @@ export function Console() {
             ))}
           </div>
         </div>
-        <div className="flex w-24 shrink-0 flex-col gap-1.5">
+        <div className="flex w-[4.75rem] shrink-0 flex-col gap-1">
           <button
             type="button"
             aria-pressed={power}
             onClick={() => setPower(!power)}
-            className={`h-9 rounded-full text-xs font-medium ${power ? "bg-accent text-bg" : "bg-surface text-fg"}`}
+            className={`h-7 rounded-full text-[11px] font-medium ${power ? "bg-accent text-bg" : "bg-surface text-fg"}`}
           >
             {power ? "On" : "Off"}
           </button>
@@ -251,7 +260,7 @@ export function Console() {
             type="button"
             aria-pressed={bypass}
             onClick={() => setBypass((value) => !value)}
-            className={`h-9 rounded-full text-xs ${
+            className={`h-7 rounded-full text-[11px] ${
               bypass ? "bg-accent text-bg" : "border border-border bg-surface text-fg"
             }`}
           >
@@ -272,13 +281,31 @@ export function Console() {
                 () => setTransport("tone", "", "Test tone is running through the mixer."),
               );
             }}
-            className={`h-9 rounded-full text-xs ${
+            className={`h-7 rounded-full text-[11px] ${
               source === "tone" ? "bg-accent text-bg" : "border border-border bg-surface text-fg"
             }`}
           >
             {source === "tone" ? "Stop tone" : "Test tone"}
           </button>
         </div>
+      </div>
+      {pins.length > 0 ? (
+        <div className="flex gap-1">
+          {pins.map((preset) => (
+            <button
+              key={preset.id}
+              type="button"
+              aria-pressed={presetId === preset.id}
+              onClick={() => applyPreset(preset.id)}
+              className={`h-8 min-w-0 flex-1 truncate rounded-full px-2 text-[11px] ${
+                presetId === preset.id ? "bg-accent text-bg" : "border border-border bg-surface text-fg"
+              }`}
+            >
+              {preset.name}
+            </button>
+          ))}
+        </div>
+      ) : null}
       </header>
 
       {intro ? (
@@ -496,7 +523,9 @@ export function Console() {
         open={presetsOpen}
         onToggle={togglePresets}
       >
-        <p className="mb-3 text-xs text-muted">Choosing one keeps the {bandCount}-band grid.</p>
+        <p className="mb-3 text-xs text-muted">
+          Choosing a built-in preset keeps the {bandCount}-band grid. A saved profile restores the sound you stored, including AutoEq. Import adds a file and does not remove profiles already here.
+        </p>
         <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
           {BUILTIN_PRESETS.map((preset) => (
             <button
@@ -534,6 +563,51 @@ export function Console() {
             </span>
           ))}
         </div>
+        <div className="mt-3 flex flex-wrap gap-2">
+          <button
+            type="button"
+            onClick={() => {
+              const blob = new Blob([profilesDocument(custom)], { type: "application/json" });
+              const url = URL.createObjectURL(blob);
+              const link = document.createElement("a");
+              link.href = url;
+              link.download = "soundnote-profiles.json";
+              link.click();
+              URL.revokeObjectURL(url);
+            }}
+            className="inline-flex h-8 items-center gap-1.5 rounded-full border border-border px-3 text-xs text-fg"
+          >
+            <Download className="size-3.5" />
+            Export
+          </button>
+          <button
+            type="button"
+            onClick={() => libRef.current?.click()}
+            className="inline-flex h-8 items-center gap-1.5 rounded-full border border-border px-3 text-xs text-fg"
+          >
+            <Upload className="size-3.5" />
+            Import
+          </button>
+        </div>
+        <input
+          ref={libRef}
+          type="file"
+          accept="application/json,.json"
+          className="sr-only"
+          onChange={(event) => {
+            const file = event.target.files?.[0];
+            event.target.value = "";
+            if (!file) return;
+            void file.text().then((text) => {
+              const parsed = parseProfiles(text);
+              if (!parsed) {
+                setTransport(source, fileName, "That file is not a SoundNote profile list.");
+                return;
+              }
+              importProfiles(parsed);
+            });
+          }}
+        />
         {presetId === "custom" && (
           <p className="mt-2 text-xs text-muted">Custom curve, still on {bandCount} bands.</p>
         )}
@@ -724,7 +798,7 @@ export function Console() {
               className="inline-flex h-11 items-center gap-2 rounded-full border border-border px-4 text-sm"
             >
               <Save className="size-4" />
-              Save preset
+              Save profile
             </button>
           )}
         </div>

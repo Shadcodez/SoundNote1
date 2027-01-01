@@ -65,6 +65,14 @@ final class Profiles {
         return new Preset(id, name, bands, clarity, ambience, punch, width, bass);
     }
 
+    static boolean isBuiltin(String id) {
+        if (id == null) return false;
+        for (Preset preset : ALL) {
+            if (preset.id.equals(id)) return true;
+        }
+        return false;
+    }
+
     static Preset byId(String id) {
         for (Preset preset : ALL) {
             if (preset.id.equals(id)) return preset;
